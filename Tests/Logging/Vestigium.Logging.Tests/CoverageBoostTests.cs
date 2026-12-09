@@ -38,6 +38,7 @@ public sealed class HousekeepingCoverageTests
     [Fact]
     public void ReaderJanitorArchiveGuardBranches()
     {
+        VestigiumLogger.Shutdown();
         Assert.Throws<InvalidOperationException>(() => VestigiumLogReader.Head(1));
         Assert.Throws<InvalidOperationException>(() => VestigiumLogJanitor.DeleteOlderThan(TimeSpan.FromDays(1)));
         Assert.Throws<InvalidOperationException>(() => VestigiumLogArchive.ArchiveOlderThan(TimeSpan.FromDays(1), "x"));
