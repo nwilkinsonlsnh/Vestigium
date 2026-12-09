@@ -1,3 +1,5 @@
+using System;
+
 namespace Vestigium.Logging;
 
 public static class LogId

@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
 namespace Vestigium.Logging;
 
 /// <summary>Registered category catalog used to keep PowerBI groupings stable.</summary>

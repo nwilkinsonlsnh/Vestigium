@@ -1,3 +1,6 @@
+using System;
+using System.IO;
+
 namespace Vestigium.Logging;
 
 internal sealed class DiskSpaceMonitor : IDisposable

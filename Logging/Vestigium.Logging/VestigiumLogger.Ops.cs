@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+
 namespace Vestigium.Logging;
 
 public static partial class VestigiumLogger
@@ -6,7 +9,7 @@ public static partial class VestigiumLogger
         int eventId,
         VestigiumStatus status,
         string message,
-        IReadOnlyDictionary<string, string?>? properties = null)
+        Dictionary<string, string?> properties = null)
         => _host?.EmitOps(eventId, status, message, properties);
 
     internal sealed partial class Host

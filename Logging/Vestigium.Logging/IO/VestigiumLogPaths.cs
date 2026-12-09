@@ -1,3 +1,5 @@
+using System;
+
 namespace Vestigium.Logging;
 
 internal static class VestigiumLogPaths

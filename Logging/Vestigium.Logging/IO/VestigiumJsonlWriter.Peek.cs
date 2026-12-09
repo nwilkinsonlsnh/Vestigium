@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Vestigium.Logging;
 
 internal sealed partial class VestigiumJsonlWriter

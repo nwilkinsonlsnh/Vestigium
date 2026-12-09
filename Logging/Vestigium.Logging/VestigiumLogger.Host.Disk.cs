@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace Vestigium.Logging;
 
 public static partial class VestigiumLogger

@@ -1,3 +1,7 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+
 namespace Vestigium.Logging;
 
 internal sealed class LogEventSubject : IObservable<VestigiumLogEvent>

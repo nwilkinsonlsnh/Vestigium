@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+
 namespace Vestigium.Logging;
 
 /// <summary>Structured log record delivered to disk (as JSON Lines) and to in-process subscribers.</summary>
