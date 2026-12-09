@@ -22,8 +22,8 @@ namespace Vestigium.Logging.Tests
         [Fact]
         public void Validate_Null_ThrowsArgumentNullException()
         {
-            var exception = Assert.Throws<ArgumentNullException>(() => LogId.Validate(null, nameof(LogId)));
-            Assert.Equal("id", exception.ParamName);
+            var exception = Assert.Throws<ArgumentNullException>(() => LogId.Validate(null, "input"));
+            Assert.Equal("input", exception.ParamName);
         }
 
         [Theory]
