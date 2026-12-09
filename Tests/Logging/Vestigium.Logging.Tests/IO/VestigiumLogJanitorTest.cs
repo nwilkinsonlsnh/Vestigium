@@ -95,8 +95,9 @@ public class VestigiumLogJanitorTest : IDisposable
     {
         var age = TimeSpan.FromDays(7);
         var directory = "NonExistentDirectory";
+        var appId = "TestApp";
 
-        var result = VestigiumLogJanitor.DeleteOlderThan(age, directory);
+        var result = VestigiumLogJanitor.DeleteOlderThan(age, directory, appId);
 
         Assert.NotNull(result);
         Assert.Equal(0, result.Deleted);
