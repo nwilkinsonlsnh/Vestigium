@@ -1,5 +1,7 @@
 using Xunit;
 
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace Vestigium.Logging.Tests;
 
 /// <summary>
@@ -8,5 +10,3 @@ namespace Vestigium.Logging.Tests;
 /// </summary>
 [CollectionDefinition("VestigiumLogger", DisableParallelization = true)]
 public sealed class VestigiumLoggerCollection;
-
-[assembly: CollectionBehavior(DisableTestParallelization = true)]
