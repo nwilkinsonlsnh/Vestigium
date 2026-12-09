@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using JetBrains.Annotations;
 using Xunit;
 using Vestigium.Logging;
@@ -19,11 +19,17 @@ namespace Vestigium.Logging.Tests
             Assert.Equal(expected, result);
         }
 
+        [Fact]
+        public void Validate_Null_ThrowsArgumentNullException()
+        {
+            var exception = Assert.Throws<ArgumentNullException>(() => LogId.Validate(null, nameof(LogId)));
+            Assert.Equal("id", exception.ParamName);
+        }
+
         [Theory]
-        [InlineData(null)] // Null input
         [InlineData("")] // Empty string
         [InlineData("   ")] // Whitespace only
-        public void Validate_NullOrWhiteSpace_ThrowsArgumentException(string input)
+        public void Validate_EmptyOrWhiteSpace_ThrowsArgumentException(string input)
         {
             var exception = Assert.Throws<ArgumentException>(() => LogId.Validate(input, nameof(input)));
             Assert.Equal(nameof(input), exception.ParamName);
