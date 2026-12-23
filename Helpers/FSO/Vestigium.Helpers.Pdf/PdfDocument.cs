@@ -15,6 +15,11 @@ public sealed class PdfDocument
 
     public bool Seal { get; init; }
 
+    /// <summary>Page orientation. Null picks landscape when the document holds an HTML summary, portrait otherwise.</summary>
+    public PdfOrientation? Orientation { get; init; }
+
+    public string FooterText { get; init; } = "Vestigium evidence";
+
     public PdfIdentity Identity { get; init; } = PdfIdentity.Capture();
 
     public PdfDocument AddFields(string heading, params PdfField[] fields)
@@ -28,6 +33,37 @@ public sealed class PdfDocument
         Sections.Add(new PdfSection { Heading = heading, Table = new PdfTable { Columns = columns, Rows = rows.ToArray() } });
         return this;
     }
+
+    /// <summary>
+    /// Headings, paragraphs, emphasis, links, lists, code, quotes, tables and details sections, which come out expanded.
+    /// An image shows its alt text.
+    /// </summary>
+    public PdfDocument AddMarkdown(string markdown)
+    {
+        ArgumentNullException.ThrowIfNull(markdown);
+        Sections.Add(new PdfSection { Blocks = PdfMarkdown.Read(markdown) });
+        return this;
+    }
+
+    /// <summary>Text in a monospace font. Line breaks and indentation are kept, and the type shrinks to fit the longest line.</summary>
+    public PdfDocument AddText(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        Sections.Add(new PdfSection { Blocks = [new PdfPlainTextBlock(PdfBlockPages.Split(text))] });
+        return this;
+    }
+
+    /// <summary>The ReportGenerator HtmlSummary page: overview cards, history chart, risk hotspots and the coverage table.</summary>
+    /// <exception cref="ArgumentException">The HTML is not a ReportGenerator summary.</exception>
+    public PdfDocument AddHtmlSummary(string html)
+    {
+        ArgumentNullException.ThrowIfNull(html);
+        Sections.Add(new PdfSection { Blocks = PdfHtml.ReadSummary(html), Wide = true });
+        return this;
+    }
+
+    internal bool IsLandscape
+        => (Orientation ?? (Sections.Any(section => section.Wide) ? PdfOrientation.Landscape : PdfOrientation.Portrait)) == PdfOrientation.Landscape;
 }
 
 public sealed class PdfSection
@@ -37,6 +73,10 @@ public sealed class PdfSection
     public IReadOnlyList<PdfField>? Fields { get; init; }
 
     public PdfTable? Table { get; init; }
+
+    internal IReadOnlyList<PdfBlock>? Blocks { get; init; }
+
+    internal bool Wide { get; init; }
 }
 
 public sealed class PdfField

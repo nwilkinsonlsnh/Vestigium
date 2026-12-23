@@ -14,13 +14,13 @@ internal static class PdfPages
     public static byte[] RenderBody(PdfDocument document)
     {
         QuestPDF.Settings.License = LicenseType.Community;
-        return Document.Create(container => container.Page(page => Body(page, document))).GeneratePdf();
+        return Generate(document, Document.Create(container => container.Page(page => Body(page, document))));
     }
 
     public static byte[] Render(PdfDocument document, string bodyHash, string seal)
     {
         QuestPDF.Settings.License = LicenseType.Community;
-        return Document.Create(container =>
+        return Generate(document, Document.Create(container =>
         {
             container.Page(page => Body(page, document));
             if (document.Seal)
@@ -34,8 +34,13 @@ internal static class PdfPages
             Keywords = document.Seal
                 ? "body=" + bodyHash + ";seal=" + seal + ";canon=" + Convert.ToBase64String(Encoding.UTF8.GetBytes(document.Identity.Canonical()))
                 : ""
-        }).GeneratePdf();
+        }));
     }
+
+    private static byte[] Generate(PdfDocument document, IDocument pages)
+        => document.Sections.Any(section => section.Blocks is not null)
+            ? PdfBlockPages.Generate(() => pages.GeneratePdf())
+            : pages.GeneratePdf();
 
     public static byte[] RenderBody(PdfReport report) => RenderBody(From(report));
 
@@ -50,6 +55,15 @@ internal static class PdfPages
             col.Spacing(6);
             foreach (var section in document.Sections)
             {
+                if (section.Blocks is { } blocks)
+                {
+                    col.Item().DefaultTextStyle(PdfBlockPages.Fallback).Column(inner =>
+                    {
+                        inner.Spacing(6);
+                        PdfBlockPages.Draw(inner, blocks, Size(document).Width - 48);
+                    });
+                    continue;
+                }
                 Heading(col, section.Heading);
                 if (section.Fields is { Count: > 0 })
                     Fields(col, section.Fields);
@@ -60,9 +74,12 @@ internal static class PdfPages
         });
     }
 
+    private static PageSize Size(PdfDocument document)
+        => document.IsLandscape ? PageSizes.A4.Landscape() : PageSizes.A4;
+
     private static void Frame(PageDescriptor page, PdfDocument document)
     {
-        page.Size(PageSizes.A4);
+        page.Size(Size(document));
         page.Margin(0);
         page.DefaultTextStyle(style => style.FontSize(9).FontColor(Ink));
         page.Header().Background(document.Banner).Padding(18).Row(row =>
@@ -72,7 +89,7 @@ internal static class PdfPages
         });
         page.Footer().Background(Paper).Padding(10).Row(row =>
         {
-            row.RelativeItem().Text("Vestigium evidence").FontSize(8).FontColor(Colors.Grey.Darken1);
+            row.RelativeItem().Text(document.FooterText).FontSize(8).FontColor(Colors.Grey.Darken1);
             row.ConstantItem(80).AlignRight().Text(text =>
             {
                 text.DefaultTextStyle(style => style.FontSize(8).FontColor(Colors.Grey.Darken1));

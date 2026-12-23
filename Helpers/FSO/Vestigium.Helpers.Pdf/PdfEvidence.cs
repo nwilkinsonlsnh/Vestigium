@@ -6,16 +6,16 @@ namespace Vestigium.Helpers.Pdf;
 public static class PdfEvidence
 {
     /// <summary>Package version.</summary>
-    public const string Version = "1.3.0";
+    public const string Version = "1.4.0";
 
     private const string BodyMark = "%%VESTIGIUM-BODY";
 
-    /// <summary>Report pages, hashed, then the trailer page with the HMAC seal.</summary>
+    /// <summary>Report pages. With Seal set they are hashed and a trailer page carries the HMAC seal.</summary>
     public static byte[] Build(PdfDocument document)
     {
-        var body = PdfPages.RenderBody(document);
         if (!document.Seal)
             return PdfPages.Render(document, "", "");
+        var body = PdfPages.RenderBody(document);
         var hash = PdfSeal.Body(body);
         var seal = PdfSeal.Seal(document.Identity, hash);
         var pdf = PdfPages.Render(document, hash, seal);
