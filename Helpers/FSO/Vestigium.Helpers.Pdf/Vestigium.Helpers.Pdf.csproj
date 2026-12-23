@@ -1,0 +1,39 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Vestigium.Helpers.Pdf</RootNamespace>
+    <AssemblyName>Vestigium.Helpers.Pdf</AssemblyName>
+    <Description>Evidence PDFs. Report body, identity trailer, SHA-256 body hash, HMAC-SHA256 seal. Tamper-evident, not a certificate signature. Also renders Markdown, plain text and ReportGenerator summary HTML.</Description>
+    <Version>1.4.0</Version>
+    <Authors>Vestigium</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <Company>Wilkinson Business</Company>
+    <PackageTags>pdf;evidence;hmac;trailer;markdown;coverage;vestigium</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/nwilkinsonlsnh/Vestigium</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/nwilkinsonlsnh/Vestigium</RepositoryUrl>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Vestigium.Helpers.Tests" />
+    <InternalsVisibleTo Include="Vestigium.Helpers.Pdf.Tests" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Vestigium.Helpers.Hashing" Version="1.4.1" />
+    <PackageReference Include="AngleSharp" Version="1.11.3" />
+    <PackageReference Include="Markdig" Version="1.8.0" />
+    <PackageReference Include="QuestPDF" Version="2026.9.1" />
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="README.md">
+      <Pack>true</Pack>
+      <PackagePath>\</PackagePath>
+      <CopyToOutputDirectory>Never</CopyToOutputDirectory>
+    </Content>
+    <EmbeddedResource Include="Fonts\DejaVuSansMono.ttf" LogicalName="Vestigium.Helpers.Pdf.DejaVuSansMono.ttf" />
+    <None Include="Fonts\DejaVuSansMono-LICENSE.txt" Pack="true" PackagePath="Fonts" />
+  </ItemGroup>
+</Project>

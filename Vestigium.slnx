@@ -1,0 +1,169 @@
+<Solution>
+  <Configurations>
+    <Platform Name="Any CPU" />
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Folder Name="/Controls/">
+    <Project Path="Controls/Vestigium.Controls/Vestigium.Controls.csproj" />
+    <Project Path="Controls/Vestigium.Controls.NumericUpDown/Vestigium.Controls.NumericUpDown.csproj" />
+    <Project Path="Controls/Vestigium.Controls.QueryBar/Vestigium.Controls.QueryBar.csproj" />
+    <Project Path="Controls/Vestigium.Controls.StatusBar/Vestigium.Controls.StatusBar.csproj" />
+    <Project Path="Controls/Vestigium.Controls.UnderConstruction/Vestigium.Controls.UnderConstruction.csproj" />
+    <Project Path="Controls/Vestigium.Controls.ThemeLab/Vestigium.Controls.ThemeLab.csproj" />
+  </Folder>
+  <Folder Name="/Converters/">
+    <Project Path="Converters/Vestigium.Converters/Vestigium.Converters.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/" />
+  <Folder Name="/Helpers/Analytics/">
+    <Project Path="Helpers/Analytics/Vestigium.Helpers.Analytics/Vestigium.Helpers.Analytics.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/Charts/">
+    <Project Path="Helpers/Charts/Vestigium.Helpers.Charts/Vestigium.Helpers.Charts.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/Encryption/">
+    <Project Path="Helpers/Encryption/Vestigium.Helpers.Encryption/Vestigium.Helpers.Encryption.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/FSO/">
+    <Project Path="Helpers/FSO/Vestigium.Helpers.ClosedXml/Vestigium.Helpers.ClosedXml.csproj" />
+    <Project Path="Helpers/FSO/Vestigium.Helpers.Csv/Vestigium.Helpers.Csv.csproj" />
+    <Project Path="Helpers/FSO/Vestigium.Helpers.FileIo/Vestigium.Helpers.FileIo.csproj" />
+    <Project Path="Helpers/FSO/Vestigium.Helpers.FileSystemPaths/Vestigium.Helpers.FileSystemPaths.csproj" />
+    <Project Path="Helpers/FSO/Vestigium.Helpers.Hashing/Vestigium.Helpers.Hashing.csproj" />
+    <Project Path="Helpers/FSO/Vestigium.Helpers.Json/Vestigium.Helpers.Json.csproj" />
+    <Project Path="Helpers/FSO/Vestigium.Helpers.Pdf/Vestigium.Helpers.Pdf.csproj" />
+    <Project Path="Helpers/FSO/Vestigium.Helpers.Xml/Vestigium.Helpers.Xml.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/KQL/">
+    <Project Path="Helpers/KQL/Vestigium.Helpers.Kql.ActiveSetup/Vestigium.Helpers.Kql.ActiveSetup.csproj" />
+    <Project Path="Helpers/KQL/Vestigium.Helpers.Kql.AppMgmt/Vestigium.Helpers.Kql.AppMgmt.csproj" />
+    <Project Path="Helpers/KQL/Vestigium.Helpers.Kql/Vestigium.Helpers.Kql.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/LogParser/">
+    <Project Path="Helpers/LogParser/Vestigium.Helpers.LogParser.Har/Vestigium.Helpers.LogParser.Har.csproj" />
+    <Project Path="Helpers/LogParser/Vestigium.Helpers.LogParser.Url/Vestigium.Helpers.LogParser.Url.csproj" />
+    <Project Path="Helpers/LogParser/Vestigium.Helpers.LogParser/Vestigium.Helpers.LogParser.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/Network/">
+    <Project Path="Helpers/Network/Vestigium.Helpers.Network.RawSocket/Vestigium.Helpers.Network.RawSocket.csproj" />
+    <Project Path="Helpers/Network/Vestigium.Helpers.Network/Vestigium.Helpers.Network.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/PerfMon/">
+    <Project Path="Helpers/PerfMon/Vestigium.Helpers.PerfMon.Cpu/Vestigium.Helpers.PerfMon.Cpu.csproj" />
+    <Project Path="Helpers/PerfMon/Vestigium.Helpers.PerfMon.Disk/Vestigium.Helpers.PerfMon.Disk.csproj" />
+    <Project Path="Helpers/PerfMon/Vestigium.Helpers.PerfMon.Gpu/Vestigium.Helpers.PerfMon.Gpu.csproj" />
+    <Project Path="Helpers/PerfMon/Vestigium.Helpers.PerfMon.Memory/Vestigium.Helpers.PerfMon.Memory.csproj" />
+    <Project Path="Helpers/PerfMon/Vestigium.Helpers.PerfMon.Network/Vestigium.Helpers.PerfMon.Network.csproj" />
+    <Project Path="Helpers/PerfMon/Vestigium.Helpers.PerfMon.PageFile/Vestigium.Helpers.PerfMon.PageFile.csproj" />
+    <Project Path="Helpers/PerfMon/Vestigium.Helpers.PerfMon/Vestigium.Helpers.PerfMon.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/Watch/">
+    <Project Path="Helpers/Watch/Vestigium.Helpers.Watch.Dns/Vestigium.Helpers.Watch.Dns.csproj" />
+  </Folder>
+  <Folder Name="/Helpers/Windows/">
+    <Project Path="Helpers/Windows/Vestigium.Helpers.Processes/Vestigium.Helpers.Processes.csproj" />
+    <Project Path="Helpers/Windows/Vestigium.Helpers.Services/Vestigium.Helpers.Services.csproj" />
+    <Project Path="Helpers/Windows/Vestigium.Helpers.SystemInfo/Vestigium.Helpers.SystemInfo.csproj" />
+    <Project Path="Helpers/Windows/Vestigium.Helpers.WinReg/Vestigium.Helpers.WinReg.csproj" />
+  </Folder>
+  <Folder Name="/Logging/">
+    <Project Path="Logging/Vestigium.Logging/Vestigium.Logging.csproj" />
+  </Folder>
+  <Folder Name="/Suite/" />
+  <Folder Name="/Suite/CLI/" />
+  <Folder Name="/Suite/CLI/Network/" />
+  <Folder Name="/Suite/CLI/Windows/" />
+  <Folder Name="/Suite/WPF/" />
+  <Folder Name="/Suite/WPF/Network/" />
+  <Folder Name="/Suite/WPF/Windows/" />
+  <Folder Name="/Tests/" />
+  <Folder Name="/Tests/Converters/">
+    <Project Path="Tests/Converters/Vestigium.Converters.Tests/Vestigium.Converters.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Logging/">
+    <Project Path="Tests/Logging/Vestigium.Logging.Tests/Vestigium.Logging.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Themes/">
+    <Project Path="Tests/Themes/Vestigium.Themes.Tests/Vestigium.Themes.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Controls/">
+    <Project Path="Tests/Controls/Vestigium.Controls.Tests/Vestigium.Controls.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/">
+    <Project Path="Tests/Helpers/Vestigium.Helpers.TestSupport/Vestigium.Helpers.TestSupport.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/Analytics/">
+    <Project Path="Tests/Helpers/Analytics/Vestigium.Helpers.Analytics.Tests/Vestigium.Helpers.Analytics.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/Charts/">
+    <Project Path="Tests/Helpers/Charts/Vestigium.Helpers.Charts.Tests/Vestigium.Helpers.Charts.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/Encryption/">
+    <Project Path="Tests/Helpers/Encryption/Vestigium.Helpers.Encryption.Tests/Vestigium.Helpers.Encryption.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/FSO/">
+    <Project Path="Tests/Helpers/FSO/Vestigium.Helpers.ClosedXml.Tests/Vestigium.Helpers.ClosedXml.Tests.csproj" />
+    <Project Path="Tests/Helpers/FSO/Vestigium.Helpers.Csv.Tests/Vestigium.Helpers.Csv.Tests.csproj" />
+    <Project Path="Tests/Helpers/FSO/Vestigium.Helpers.FileIo.Tests/Vestigium.Helpers.FileIo.Tests.csproj" />
+    <Project Path="Tests/Helpers/FSO/Vestigium.Helpers.FileSystemPaths.Tests/Vestigium.Helpers.FileSystemPaths.Tests.csproj" />
+    <Project Path="Tests/Helpers/FSO/Vestigium.Helpers.Hashing.Tests/Vestigium.Helpers.Hashing.Tests.csproj" />
+    <Project Path="Tests/Helpers/FSO/Vestigium.Helpers.Hashing.Argon2.Tests/Vestigium.Helpers.Hashing.Argon2.Tests.csproj" />
+    <Project Path="Tests/Helpers/FSO/Vestigium.Helpers.Json.Tests/Vestigium.Helpers.Json.Tests.csproj" />
+    <Project Path="Tests/Helpers/FSO/Vestigium.Helpers.Pdf.Tests/Vestigium.Helpers.Pdf.Tests.csproj" />
+    <Project Path="Tests/Helpers/FSO/Vestigium.Helpers.Xml.Tests/Vestigium.Helpers.Xml.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/KQL/">
+    <Project Path="Tests/Helpers/KQL/Vestigium.Helpers.Kql.ActiveSetup.Tests/Vestigium.Helpers.Kql.ActiveSetup.Tests.csproj" />
+    <Project Path="Tests/Helpers/KQL/Vestigium.Helpers.Kql.AppMgmt.Tests/Vestigium.Helpers.Kql.AppMgmt.Tests.csproj" />
+    <Project Path="Tests/Helpers/KQL/Vestigium.Helpers.Kql.Tests/Vestigium.Helpers.Kql.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/LogParser/">
+    <Project Path="Tests/Helpers/LogParser/Vestigium.Helpers.LogParser.Har.Tests/Vestigium.Helpers.LogParser.Har.Tests.csproj" />
+    <Project Path="Tests/Helpers/LogParser/Vestigium.Helpers.LogParser.Url.Tests/Vestigium.Helpers.LogParser.Url.Tests.csproj" />
+    <Project Path="Tests/Helpers/LogParser/Vestigium.Helpers.LogParser.Tests/Vestigium.Helpers.LogParser.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/Network/">
+    <Project Path="Tests/Helpers/Network/Vestigium.Helpers.Network.RawSocket.Tests/Vestigium.Helpers.Network.RawSocket.Tests.csproj" />
+    <Project Path="Tests/Helpers/Network/Vestigium.Helpers.Network.Tests/Vestigium.Helpers.Network.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/PerfMon/">
+    <Project Path="Tests/Helpers/PerfMon/Vestigium.Helpers.PerfMon.Cpu.Tests/Vestigium.Helpers.PerfMon.Cpu.Tests.csproj" />
+    <Project Path="Tests/Helpers/PerfMon/Vestigium.Helpers.PerfMon.Disk.Tests/Vestigium.Helpers.PerfMon.Disk.Tests.csproj" />
+    <Project Path="Tests/Helpers/PerfMon/Vestigium.Helpers.PerfMon.Gpu.Tests/Vestigium.Helpers.PerfMon.Gpu.Tests.csproj" />
+    <Project Path="Tests/Helpers/PerfMon/Vestigium.Helpers.PerfMon.Memory.Tests/Vestigium.Helpers.PerfMon.Memory.Tests.csproj" />
+    <Project Path="Tests/Helpers/PerfMon/Vestigium.Helpers.PerfMon.Network.Tests/Vestigium.Helpers.PerfMon.Network.Tests.csproj" />
+    <Project Path="Tests/Helpers/PerfMon/Vestigium.Helpers.PerfMon.PageFile.Tests/Vestigium.Helpers.PerfMon.PageFile.Tests.csproj" />
+    <Project Path="Tests/Helpers/PerfMon/Vestigium.Helpers.PerfMon.Tests/Vestigium.Helpers.PerfMon.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/Watch/">
+    <Project Path="Tests/Helpers/Watch/Vestigium.Helpers.Watch.Dns.Tests/Vestigium.Helpers.Watch.Dns.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tests/Helpers/Windows/">
+    <Project Path="Tests/Helpers/Windows/Vestigium.Helpers.Processes.Tests/Vestigium.Helpers.Processes.Tests.csproj" />
+    <Project Path="Tests/Helpers/Windows/Vestigium.Helpers.Services.Tests/Vestigium.Helpers.Services.Tests.csproj" />
+    <Project Path="Tests/Helpers/Windows/Vestigium.Helpers.SystemInfo.Tests/Vestigium.Helpers.SystemInfo.Tests.csproj" />
+    <Project Path="Tests/Helpers/Windows/Vestigium.Helpers.WinReg.Tests/Vestigium.Helpers.WinReg.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Themes/">
+    <Project Path="Themes/Vestigium.Themes/Vestigium.Themes.csproj" />
+    <Project Path="Themes/Vestigium.Themes.Controls/Vestigium.Themes.Controls.csproj" />
+    <Project Path="Themes/Vestigium.Themes.LightBlue/Vestigium.Themes.LightBlue.csproj" />
+    <Project Path="Themes/Vestigium.Themes.DarkMode/Vestigium.Themes.DarkMode.csproj" />
+    <Project Path="Themes/Vestigium.Themes.Terminal/Vestigium.Themes.Terminal.csproj" />
+    <Project Path="Themes/Vestigium.Themes.SolarizedDark/Vestigium.Themes.SolarizedDark.csproj" />
+    <Project Path="Themes/Vestigium.Themes.StandardWPF/Vestigium.Themes.StandardWPF.csproj" />
+    <Project Path="Themes/Vestigium.Themes.Monokai/Vestigium.Themes.Monokai.csproj" />
+    <Project Path="Themes/Vestigium.Themes.Sublime/Vestigium.Themes.Sublime.csproj" />
+    <Project Path="Themes/Vestigium.Themes.Dracula/Vestigium.Themes.Dracula.csproj" />
+    <Project Path="Themes/Vestigium.Themes.Nord/Vestigium.Themes.Nord.csproj" />
+    <Project Path="Themes/Vestigium.Themes.Pack/Vestigium.Themes.Pack.csproj" />
+  </Folder>
+  <Folder Name="/_Documentation/">
+    <Project Path="_Documentation/Vestigium.Documentation/Vestigium.Documentation.csproj" />
+  </Folder>
+  <Folder Name="/_Scripts/">
+    <Project Path="_Documentation/_Scripts/Vestigium.Scripts/Vestigium.Scripts.csproj" />
+  </Folder>
+  <Project Path="Vestigium.csproj" />
+</Solution>
