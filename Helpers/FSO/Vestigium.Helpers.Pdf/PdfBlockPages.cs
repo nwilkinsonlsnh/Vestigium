@@ -21,22 +21,49 @@ internal static class PdfBlockPages
     /// <summary>Embedded in this assembly, because QuestPDF does not use installed fonts by default.</summary>
     private const string Mono = "DejaVu Sans Mono";
 
+    /// <summary>
+    /// Tried in order for characters Lato and DejaVu Sans Mono lack. Only fonts installed on the machine are used, so the
+    /// list names the usual Windows, macOS and Linux fonts for emoji, symbols and Chinese, Japanese and Korean text.
+    /// </summary>
+    private static readonly string[] GlyphFallbacks =
+    [
+        "Segoe UI Emoji", "Segoe UI Symbol", "Apple Color Emoji", "Noto Color Emoji",
+        "Microsoft YaHei", "Yu Gothic", "Malgun Gothic", "PingFang SC", "Hiragino Sans",
+        "Noto Sans CJK SC", "Noto Sans CJK JP", "Noto Sans CJK KR", "Noto Sans Symbols", "Noto Sans Symbols 2", "DejaVu Sans",
+    ];
+
+    private static readonly string[] TextFonts = ["Lato", Mono, .. GlyphFallbacks];
+
+    private static readonly string[] MonoFonts = [Mono, "Lato", .. GlyphFallbacks];
+
     private static readonly Lock Gate = new();
     private static bool _registered;
 
     /// <summary>
-    /// Report text can hold any character. For the length of this call a glyph the bundled fonts lack prints as a
-    /// placeholder, where QuestPDF would otherwise refuse the whole document. The setting is process wide, so it is
-    /// put back and calls take turns.
+    /// One lock for every render, evidence PDFs included, because the new document types change process-wide
+    /// QuestPDF settings while they render.
+    /// </summary>
+    public static Lock RenderLock => Gate;
+
+    /// <summary>
+    /// Report text can hold any character. For the length of this call a glyph the bundled fonts lack is looked up in
+    /// the fonts installed on the system, such as Segoe UI Emoji and Microsoft YaHei on Windows, and only a glyph no
+    /// font has prints as a placeholder, where QuestPDF would otherwise refuse the whole document. Both settings are
+    /// process wide, so they are put back and renders take turns.
     /// </summary>
     public static byte[] Generate(Func<byte[]> render)
     {
         lock (Gate)
         {
             var strict = QuestPDF.Settings.ThrowOnMissingTextGlyphs;
+            var system = QuestPDF.Settings.UseSystemFonts;
+            var families = QuestPDF.Settings.ThrowOnMissingFontFamilies;
             try
             {
                 QuestPDF.Settings.ThrowOnMissingTextGlyphs = false;
+                QuestPDF.Settings.UseSystemFonts = true;
+                // Most machines lack some of the fallback families named above.
+                QuestPDF.Settings.ThrowOnMissingFontFamilies = false;
                 if (!_registered)
                 {
                     FontManager.RegisterFontFromEmbeddedResource(typeof(PdfBlockPages).Assembly, "Vestigium.Helpers.Pdf.DejaVuSansMono.ttf");
@@ -47,6 +74,8 @@ internal static class PdfBlockPages
             finally
             {
                 QuestPDF.Settings.ThrowOnMissingTextGlyphs = strict;
+                QuestPDF.Settings.UseSystemFonts = system;
+                QuestPDF.Settings.ThrowOnMissingFontFamilies = families;
             }
         }
     }
@@ -77,7 +106,7 @@ internal static class PdfBlockPages
     }
 
     /// <summary>Lato, with the monospace font standing in for the symbols Lato lacks.</summary>
-    public static TextStyle Fallback(TextStyle style) => style.FontFamily("Lato", Mono);
+    public static TextStyle Fallback(TextStyle style) => style.FontFamily(TextFonts);
 
     private static bool Leads(PdfBlock block) => block is PdfHeadingBlock or PdfDetailsBlock;
 
@@ -119,6 +148,9 @@ internal static class PdfBlockPages
             case PdfRuleBlock:
                 col.Item().PaddingVertical(4).LineHorizontal(1).LineColor(Rule);
                 break;
+            case PdfImageBlock image:
+                Picture(col.Item(), image.Image, image.Alt, width);
+                break;
             case PdfSvgBlock svg:
                 col.Item().AspectRatio(svg.Ratio).Svg(svg.Svg);
                 break;
@@ -129,6 +161,29 @@ internal static class PdfBlockPages
                 Grid(col, grid, width);
                 break;
         }
+    }
+
+    /// <summary>The picture, no wider than the text and no taller than a page. Without one, the alt text in italics.</summary>
+    private static void Picture(IContainer container, PdfImage? image, string alt, float width)
+    {
+        if (image is null)
+        {
+            if (alt.Length > 0)
+                container.Text(alt).Italic();
+            return;
+        }
+        if (Decoded(image) is { } decoded)
+        {
+            // Drawn at its natural size (96 dpi), shrunk to fit the text width or most of a page height.
+            var box = container.AlignLeft();
+            if (NaturalWidth(image.Data) is { } natural)
+                box = box.Width(Math.Min(natural, width));
+            else
+                box = box.MaxWidth(width);
+            box.MaxHeight(680).Image(decoded).FitArea();
+        }
+        else if (alt.Length > 0)
+            container.Text(alt).Italic();
     }
 
     private static void Heading(ColumnDescriptor col, PdfHeadingBlock heading)
@@ -178,7 +233,7 @@ internal static class PdfBlockPages
         var size = Math.Clamp(width / (longest * 0.61f), 5f, 9f);
         col.Item().Text(text =>
         {
-            text.DefaultTextStyle(style => style.FontFamily(Mono).FontSize(size).LineHeight(1.25f));
+            text.DefaultTextStyle(style => style.FontFamily(MonoFonts).FontSize(size).LineHeight(1.25f));
             for (var i = 0; i < lines.Count; i++)
                 text.Span((i == 0 ? "" : "\n") + lines[i]);
         });
@@ -327,7 +382,8 @@ internal static class PdfBlockPages
         foreach (var run in runs)
         {
             var url = Followable(run.Url);
-            var span = url is null ? text.Span(run.Text) : text.Hyperlink(run.Text, url);
+            var value = Breakable(run.Text);
+            var span = url is null ? text.Span(value) : text.Hyperlink(value, url);
             if (bold || run.Bold)
                 span.SemiBold();
             if (run.Italic)
@@ -335,10 +391,82 @@ internal static class PdfBlockPages
             if (run.Strike)
                 span.Strikethrough();
             if (run.Code)
-                span.FontFamily(Mono).BackgroundColor(Band);
+                span.FontFamily(MonoFonts).BackgroundColor(Band);
             if (url is not null)
                 span.FontColor(Link).Underline();
         }
+    }
+
+    /// <summary>Width in points at 96 dpi, from the PNG, JPEG or WEBP header. Null when the header cannot be read.</summary>
+    private static float? NaturalWidth(byte[] d)
+    {
+        int Be16(int at) => (d[at] << 8) | d[at + 1];
+        int Le16(int at) => d[at] | (d[at + 1] << 8);
+        int? px = null;
+        if (d[0] == 0x89 && d.Length >= 24)
+            px = (d[16] << 24) | (d[17] << 16) | (d[18] << 8) | d[19];
+        else if (d[0] == 0xFF)
+        {
+            for (var at = 2; at + 9 < d.Length;)
+            {
+                if (d[at] != 0xFF) { at++; continue; }
+                var marker = d[at + 1];
+                if (marker is 0xD8 or 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { at += 2; continue; }
+                if (marker is >= 0xC0 and <= 0xCF && marker is not (0xC4 or 0xC8 or 0xCC)) { px = Be16(at + 7); break; }
+                at += 2 + Be16(at + 2);
+            }
+        }
+        else if (d.Length >= 30)
+        {
+            var chunk = System.Text.Encoding.ASCII.GetString(d, 12, 4);
+            if (chunk == "VP8X")
+                px = 1 + (d[24] | (d[25] << 8) | (d[26] << 16));
+            else if (chunk == "VP8L")
+                px = 1 + (((d[22] << 8) | d[21]) & 0x3FFF);
+            else if (chunk == "VP8 ")
+                px = Le16(26) & 0x3FFF;
+        }
+        return px is > 0 ? px.Value * 0.75f : null;
+    }
+
+    /// <summary>Decodes once, so a picture QuestPDF cannot read falls back to its alt text before anything is drawn.</summary>
+    private static Image? Decoded(PdfImage picture)
+    {
+        try
+        {
+            return Image.FromBinaryData(picture.Data);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Lets a long identifier such as a namespaced class name wrap after a '.', '/', '\', '_' or '-' instead of in the
+    /// middle of a word, by putting a zero-width space after those characters. Not inside a number such as 76.3.
+    /// </summary>
+    internal static string Breakable(string value)
+    {
+        if (value.Length < 2 || value.IndexOfAny(['.', '/', '\\', '_', '-']) < 0)
+            return value;
+        var built = new System.Text.StringBuilder(value.Length + 8);
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            built.Append(c);
+            if (i == 0 || i == value.Length - 1 || c is not ('.' or '/' or '\\' or '_' or '-'))
+                continue;
+            var next = value[i + 1];
+            if (char.IsWhiteSpace(next) || next == '\u200B')
+                continue;
+            if (c == '.' && char.IsDigit(value[i - 1]) && char.IsDigit(next))
+                continue;
+            if (c == '-' && !char.IsLetterOrDigit(value[i - 1]))
+                continue;
+            built.Append('\u200B');
+        }
+        return built.ToString();
     }
 
     /// <summary>Relative links point nowhere once the PDF is moved, so only full addresses stay links.</summary>
@@ -369,7 +497,7 @@ internal static class PdfBlockPages
                         var text = string.Concat(cell.Runs.Select(run => run.Text));
                         var weight = bold || cell.Runs.Any(run => run.Bold) ? 1.08f : 1.02f;
                         natural[at] = Math.Max(natural[at], text.Split('\n').Max(Ems) * weight);
-                        least[at] = Math.Max(least[at], text.Split(' ', '\n').Max(Ems) * weight);
+                        least[at] = Math.Max(least[at], text.Split(' ', '\n').SelectMany(part => Breakable(part).Split('\u200B')).Max(Ems) * weight);
                     }
                     at += cell.Span;
                 }

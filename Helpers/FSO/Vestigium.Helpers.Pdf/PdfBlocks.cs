@@ -14,7 +14,18 @@ internal sealed record PdfRun(string Text)
     public bool Strike { get; init; }
 
     public string? Url { get; init; }
+
+    /// <summary>True on the run that stands for an image.</summary>
+    public bool IsImage { get; init; }
+
+    /// <summary>The image bytes when an image could be loaded. Null means the alt text prints.</summary>
+    public PdfImage? Image { get; init; }
 }
+
+internal sealed record PdfImage(byte[] Data);
+
+/// <summary>A Markdown image on its own line. Image null means it could not be loaded, so the alt text prints.</summary>
+internal sealed record PdfImageBlock(PdfImage? Image, string Alt) : PdfBlock;
 
 internal sealed record PdfHeadingBlock(int Level, IReadOnlyList<PdfRun> Runs) : PdfBlock;
 

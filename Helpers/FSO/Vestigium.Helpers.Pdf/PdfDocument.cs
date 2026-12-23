@@ -15,7 +15,7 @@ public sealed class PdfDocument
 
     public bool Seal { get; init; }
 
-    /// <summary>Page orientation. Null picks landscape when the document holds an HTML summary, portrait otherwise.</summary>
+    /// <summary>Page orientation. Null picks landscape when the document holds an HTML summary or a Markdown table of 8 or more columns, portrait otherwise.</summary>
     public PdfOrientation? Orientation { get; init; }
 
     public string FooterText { get; init; } = "Vestigium evidence";
@@ -36,12 +36,19 @@ public sealed class PdfDocument
 
     /// <summary>
     /// Headings, paragraphs, emphasis, links, lists, code, quotes, tables and details sections, which come out expanded.
-    /// An image shows its alt text.
+    /// An image is drawn when it is a data: URI or an absolute file path. Otherwise it shows its alt text.
     /// </summary>
-    public PdfDocument AddMarkdown(string markdown)
+    public PdfDocument AddMarkdown(string markdown) => AddMarkdown(markdown, null);
+
+    /// <summary>
+    /// As <see cref="AddMarkdown(string)"/>. Relative image paths are resolved against <paramref name="baseDirectory"/>,
+    /// typically the folder of the Markdown file. Remote http and https images are not fetched.
+    /// </summary>
+    public PdfDocument AddMarkdown(string markdown, string? baseDirectory)
     {
         ArgumentNullException.ThrowIfNull(markdown);
-        Sections.Add(new PdfSection { Blocks = PdfMarkdown.Read(markdown) });
+        var blocks = PdfMarkdown.Read(markdown, baseDirectory);
+        Sections.Add(new PdfSection { Blocks = blocks, Wide = PdfMarkdown.HasWideTable(blocks) });
         return this;
     }
 

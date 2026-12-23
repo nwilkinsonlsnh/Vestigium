@@ -6,11 +6,12 @@
     <Description>Evidence PDFs. Report body, identity trailer, SHA-256 body hash, HMAC-SHA256 seal. Tamper-evident, not a certificate signature. Also renders Markdown, plain text and ReportGenerator summary HTML.</Description>
     <Version>1.4.0</Version>
     <Authors>Vestigium</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Company>Wilkinson Business</Company>
     <PackageTags>pdf;evidence;hmac;trailer;markdown;coverage;vestigium</PackageTags>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <PackageProjectUrl>https://github.com/nwilkinsonlsnh/Vestigium.Helpers</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/nwilkinsonlsnh/Vestigium.Helpers</RepositoryUrl>
+    <PackageProjectUrl>https://github.com/nwilkinsonlsnh/Vestigium</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/nwilkinsonlsnh/Vestigium</RepositoryUrl>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
     <IsPackable>true</IsPackable>

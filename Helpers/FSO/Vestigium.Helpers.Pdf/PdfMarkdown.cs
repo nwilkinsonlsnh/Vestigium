@@ -7,7 +7,7 @@ using Markdig.Syntax.Inlines;
 namespace Vestigium.Helpers.Pdf;
 
 /// <summary>Markdown to blocks. Embedded HTML goes through PdfHtml, so details sections come out expanded.</summary>
-internal static class PdfMarkdown
+internal sealed class PdfMarkdown
 {
     private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UsePipeTables()
@@ -17,10 +17,37 @@ internal static class PdfMarkdown
         .UseAutoLinks()
         .Build();
 
-    public static IReadOnlyList<PdfBlock> Read(string markdown)
-        => Blocks(Markdown.Parse(markdown, Pipeline));
+    /// <summary>A Markdown table with this many columns or more makes the document landscape unless an orientation is set.</summary>
+    public const int WideColumns = 8;
 
-    private static List<PdfBlock> Blocks(ContainerBlock container)
+    private const int MaxImageBytes = 25 * 1024 * 1024;
+
+    private readonly string? _baseDirectory;
+
+    private PdfMarkdown(string? baseDirectory) => _baseDirectory = baseDirectory;
+
+    public static IReadOnlyList<PdfBlock> Read(string markdown, string? baseDirectory = null)
+        => new PdfMarkdown(baseDirectory).Blocks(Markdown.Parse(markdown, Pipeline));
+
+    /// <summary>True when any table, including one inside a list, quote or details section, has <see cref="WideColumns"/> or more columns.</summary>
+    public static bool HasWideTable(IReadOnlyList<PdfBlock> blocks)
+    {
+        foreach (var block in blocks)
+        {
+            switch (block)
+            {
+                case PdfGridBlock grid when grid.Header.Concat(grid.Rows).Any(row => row.Cells.Sum(cell => cell.Span) >= WideColumns):
+                    return true;
+                case PdfQuoteBlock quote when HasWideTable(quote.Blocks):
+                    return true;
+                case PdfListBlock list when list.Items.Any(item => HasWideTable(item.Blocks)):
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    private List<PdfBlock> Blocks(ContainerBlock container)
     {
         var found = new List<PdfBlock>();
         foreach (var block in container)
@@ -31,9 +58,7 @@ internal static class PdfMarkdown
                     found.Add(new PdfHeadingBlock(heading.Level, Runs(heading.Inline)));
                     break;
                 case ParagraphBlock paragraph:
-                    var runs = Runs(paragraph.Inline);
-                    if (runs.Count > 0)
-                        found.Add(new PdfParagraphBlock(runs));
+                    Paragraph(Runs(paragraph.Inline), found);
                     break;
                 case ThematicBreakBlock:
                     found.Add(new PdfRuleBlock());
@@ -63,7 +88,46 @@ internal static class PdfMarkdown
         return found;
     }
 
-    private static PdfListBlock List(ListBlock list)
+    /// <summary>
+    /// A paragraph without images stays one paragraph. With images, each picture that loaded becomes an image block of
+    /// its own, and the text before and after it stays a paragraph. A picture that could not be loaded stays in the text
+    /// as its alt text.
+    /// </summary>
+    private static void Paragraph(List<PdfRun> runs, List<PdfBlock> found)
+    {
+        var content = runs.Where(run => run.Text != "\n" || run.IsImage).ToList();
+        if (content.Count == 1 && content[0].IsImage)
+        {
+            found.Add(new PdfImageBlock(content[0].Image, content[0].Text.Trim()));
+            return;
+        }
+        if (!runs.Any(run => run.Image is not null))
+        {
+            if (runs.Count > 0)
+                found.Add(new PdfParagraphBlock(runs));
+            return;
+        }
+        var text = new List<PdfRun>();
+        void Flush()
+        {
+            if (text.Any(run => !string.IsNullOrWhiteSpace(run.Text) || run.IsImage))
+                found.Add(new PdfParagraphBlock(text.ToList()));
+            text.Clear();
+        }
+        foreach (var run in runs)
+        {
+            if (run.Image is null)
+            {
+                text.Add(run);
+                continue;
+            }
+            Flush();
+            found.Add(new PdfImageBlock(run.Image, run.Text.Trim()));
+        }
+        Flush();
+    }
+
+    private PdfListBlock List(ListBlock list)
     {
         var number = int.TryParse(list.OrderedStart, out var start) ? start : 1;
         var items = new List<PdfListItem>();
@@ -78,7 +142,7 @@ internal static class PdfMarkdown
         return new PdfListBlock(items);
     }
 
-    private static PdfGridBlock Grid(Table table)
+    private PdfGridBlock Grid(Table table)
     {
         var header = new List<PdfGridRow>();
         var rows = new List<PdfGridRow>();
@@ -108,7 +172,7 @@ internal static class PdfMarkdown
         return new PdfGridBlock(header, rows);
     }
 
-    private static List<PdfRun> CellRuns(TableCell cell)
+    private List<PdfRun> CellRuns(TableCell cell)
     {
         var runs = new List<PdfRun>();
         foreach (var leaf in cell.Descendants<LeafBlock>())
@@ -127,7 +191,7 @@ internal static class PdfMarkdown
         return runs;
     }
 
-    private static List<PdfRun> Runs(ContainerInline? inline)
+    private List<PdfRun> Runs(ContainerInline? inline)
     {
         var runs = new List<PdfRun>();
         if (inline is not null)
@@ -135,7 +199,7 @@ internal static class PdfMarkdown
         return runs;
     }
 
-    private static void Collect(ContainerInline container, PdfRun style, List<PdfRun> runs)
+    private void Collect(ContainerInline container, PdfRun style, List<PdfRun> runs)
     {
         foreach (var inline in container)
         {
@@ -162,8 +226,11 @@ internal static class PdfMarkdown
                 case EmphasisInline emphasis:
                     Collect(emphasis, Emphasised(style, emphasis), runs);
                     break;
+                case LinkInline { IsImage: true } picture:
+                    runs.Add(style with { Text = Alt(picture), Italic = true, IsImage = true, Image = Load(picture.Url) });
+                    break;
                 case LinkInline link:
-                    Collect(link, link.IsImage ? style with { Italic = true } : style with { Url = link.Url }, runs);
+                    Collect(link, style with { Url = link.Url }, runs);
                     break;
                 case ContainerInline nested:
                     Collect(nested, style, runs);
@@ -201,4 +268,74 @@ internal static class PdfMarkdown
                 return style;
         }
     }
+
+    private static string Alt(ContainerInline picture)
+    {
+        var alt = new System.Text.StringBuilder();
+        foreach (var inline in picture.Descendants())
+        {
+            if (inline is LiteralInline literal)
+                alt.Append(literal.Content.ToString());
+            else if (inline is CodeInline code)
+                alt.Append(code.Content);
+        }
+        return alt.ToString();
+    }
+
+    /// <summary>
+    /// Image bytes from a base64 data: URI, or from a local file: an absolute path, a file: URI, or a path relative to
+    /// the base directory. Remote addresses are never fetched. Null when the image cannot be loaded or is not PNG, JPEG or WEBP.
+    /// </summary>
+    private PdfImage? Load(string? url)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return null;
+            url = url.Trim();
+            byte[]? data = null;
+            if (url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                var comma = url.IndexOf(',');
+                if (comma < 0 || !url[..comma].Contains(";base64", StringComparison.OrdinalIgnoreCase))
+                    return null;
+                data = Convert.FromBase64String(Uri.UnescapeDataString(url[(comma + 1)..]));
+            }
+            else
+            {
+                var path = LocalPath(url);
+                if (path is null || !File.Exists(path) || new FileInfo(path).Length > MaxImageBytes)
+                    return null;
+                data = File.ReadAllBytes(path);
+            }
+            return data.Length <= MaxImageBytes && Supported(data) ? new PdfImage(data) : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
+    private string? LocalPath(string url)
+    {
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && !IsDrivePath(url))
+        {
+            if (uri.IsFile)
+                return uri.LocalPath;
+            // A relative path such as "images/a.png" is not absolute; anything with another scheme (http, https) is remote.
+            if (url.Contains(':') && !url.StartsWith("./", StringComparison.Ordinal) && !url.StartsWith("../", StringComparison.Ordinal))
+                return null;
+        }
+        var relative = Uri.UnescapeDataString(url.Split('#')[0]);
+        if (Path.IsPathRooted(relative))
+            return relative;
+        return _baseDirectory is null ? null : Path.Combine(_baseDirectory, relative);
+    }
+
+    private static bool IsDrivePath(string url) => url.Length > 2 && char.IsLetter(url[0]) && url[1] == ':' && (url[2] == '\\' || url[2] == '/');
+
+    private static bool Supported(byte[] d)
+        => (d.Length > 8 && d[0] == 0x89 && d[1] == 0x50 && d[2] == 0x4E && d[3] == 0x47)
+           || (d.Length > 3 && d[0] == 0xFF && d[1] == 0xD8 && d[2] == 0xFF)
+           || (d.Length > 12 && d[0] == 'R' && d[1] == 'I' && d[2] == 'F' && d[3] == 'F' && d[8] == 'W' && d[9] == 'E' && d[10] == 'B' && d[11] == 'P');
 }

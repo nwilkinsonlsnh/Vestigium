@@ -38,9 +38,12 @@ internal static class PdfPages
     }
 
     private static byte[] Generate(PdfDocument document, IDocument pages)
-        => document.Sections.Any(section => section.Blocks is not null)
-            ? PdfBlockPages.Generate(() => pages.GeneratePdf())
-            : pages.GeneratePdf();
+    {
+        if (document.Sections.Any(section => section.Blocks is not null))
+            return PdfBlockPages.Generate(() => pages.GeneratePdf());
+        lock (PdfBlockPages.RenderLock)
+            return pages.GeneratePdf();
+    }
 
     public static byte[] RenderBody(PdfReport report) => RenderBody(From(report));
 
