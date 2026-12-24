@@ -8,5 +8,6 @@
     <AssemblyName>Vestigium.Themes.StandardWPF</AssemblyName>
     <LangVersion>latest</LangVersion>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 </Project>
