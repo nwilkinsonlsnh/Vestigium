@@ -212,6 +212,7 @@ public static partial class NetworkHelper
         => SubnetEngine.SplitPrefix(parentCidr, childPrefix, query);
     public static PrefixPlan SplitPrefixByCount(string parentCidr, int count, SubnetQuery? query = null)
         => SubnetEngine.SplitByCount(parentCidr, count, query);
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
     public static PrefixPlan PackVlsm(string parentCidr, IReadOnlyList<int> hostNeeds, SubnetQuery? query = null)
         => SubnetEngine.PackVlsm(parentCidr, hostNeeds, query);
     public static bool Contains(string prefixCidr, string address) => SubnetEngine.Contains(prefixCidr, address);

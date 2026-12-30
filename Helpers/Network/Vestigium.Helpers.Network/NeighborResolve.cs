@@ -10,6 +10,18 @@ internal static class NeighborResolve
     private const ushort AfInet = 2;
     private const ushort AfInet6 = 23;
 
+    internal static string? FormatMac(byte[]? bytes, int length)
+    {
+        if (bytes is null || length < 6 || bytes.Length < 6)
+            return null;
+        var allZero = true;
+        for (var i = 0; i < 6; i++)
+            if (bytes[i] != 0) { allZero = false; break; }
+        if (allZero)
+            return null;
+        return $"{bytes[0]:X2}:{bytes[1]:X2}:{bytes[2]:X2}:{bytes[3]:X2}:{bytes[4]:X2}:{bytes[5]:X2}";
+    }
+
     public static string? Resolve(IPAddress address)
         => ResolveWithInfo(address).Mac;
 

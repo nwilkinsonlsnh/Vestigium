@@ -576,6 +576,42 @@ internal static class IcmpTraceEngine
     }
 
     // Internal helpers kept for existing test compatibility.
+    internal static bool IsSilent(IcmpTraceProbe probe)
+        => probe.Address is null && probe.Status is IcmpEchoStatus.TimedOut or IcmpEchoStatus.Failed or IcmpEchoStatus.ProtocolForbidden;
+
+    internal static NetworkJobStatus DecideStatus(bool cancelled, bool reached, IReadOnlyList<IcmpTraceHop> hops)
+    {
+        if (cancelled) return NetworkJobStatus.Cancelled;
+        if (reached || hops.Any(h => h.Address is not null)) return NetworkJobStatus.Success;
+        return NetworkJobStatus.TimedOut;
+    }
+
+    internal static IcmpEchoStatus MapStatus(IPStatus status) => IcmpEchoEngine.MapStatus(status);
+    internal static string? MapAddress(IPAddress? address) => IcmpEchoEngine.MapAddress(address);
+
+    internal static async Task<IcmpTraceProbe> TcpProbeAsync(
+        string target,
+        int timeoutMs,
+        int ttl,
+        int probe,
+        CancellationToken token,
+        RouteFamily family = RouteFamily.All,
+        int port = IcmpTraceOptions.DefaultTcpPort,
+        int interfaceIndex = 0,
+        string? sourceAddress = null)
+    {
+        IPAddress ip;
+        try
+        {
+            ip = await IcmpTransportFactory.ResolveTargetAsync(target, family, sourceAddress, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Failed, null, 0, ex.Message);
+        }
+        return await TcpProbeCoreAsync(ip, port, timeoutMs, ttl, probe, interfaceIndex, sourceAddress, token).ConfigureAwait(false);
+    }
+
     internal static bool IsSilent(IcmpTraceHop hop)
         => hop.Address is null && hop.Probes.All(p => p.Status is IcmpEchoStatus.TimedOut or IcmpEchoStatus.Failed or IcmpEchoStatus.ProtocolForbidden);
 

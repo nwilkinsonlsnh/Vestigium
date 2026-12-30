@@ -220,7 +220,13 @@ internal static class TlsProbeEngine
     private static async Task<IPAddress?> ResolveAsync(string host, RouteFamily family, CancellationToken token)
     {
         if (IPAddress.TryParse(host, out var parsed))
+        {
+            if (family == RouteFamily.Pv4 && parsed.AddressFamily != AddressFamily.InterNetwork)
+                return null;
+            if (family == RouteFamily.Pv6 && parsed.AddressFamily != AddressFamily.InterNetworkV6)
+                return null;
             return parsed;
+        }
         try
         {
             var addrs = await Dns.GetHostAddressesAsync(host, token).ConfigureAwait(false);

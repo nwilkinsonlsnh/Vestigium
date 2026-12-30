@@ -287,6 +287,14 @@ internal static void LogFinished(NetworkJobStatus status, string line)
         }
     }
 
+    internal static NetworkJobStatus DecideStatus(bool cancelled, int targetCount, int sent, int received, bool protocolForbidden = false)
+    {
+        if (cancelled) return NetworkJobStatus.Cancelled;
+        if (protocolForbidden) return NetworkJobStatus.Failed;
+        if (received > 0) return NetworkJobStatus.Success;
+        return sent > 0 ? NetworkJobStatus.TimedOut : NetworkJobStatus.Failed;
+    }
+
     internal static IcmpEchoStatus MapStatus(IPStatus status) => status switch
     {
         IPStatus.Success => IcmpEchoStatus.Success,

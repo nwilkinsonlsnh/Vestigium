@@ -125,6 +125,7 @@
   </Folder>
   <Folder Name="/Tests/Helpers/Network/">
     <Project Path="Tests/Helpers/Network/Vestigium.Helpers.Network.RawSocket.Tests/Vestigium.Helpers.Network.RawSocket.Tests.csproj" />
+    <Project Path="Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests/Vestigium.Helpers.Network.CrossPlatform.Tests.csproj" />
     <Project Path="Tests/Helpers/Network/Vestigium.Helpers.Network.Tests/Vestigium.Helpers.Network.Tests.csproj" />
   </Folder>
   <Folder Name="/Tests/Helpers/PerfMon/">

@@ -1,0 +1,43 @@
+name: Network Cross-Platform Tests
+
+on:
+  pull_request:
+    paths:
+      - 'Helpers/Network/**'
+      - 'Tests/Helpers/Network/**'
+      - '.github/workflows/network-tests.yml'
+  push:
+    branches: [ main ]
+    paths:
+      - 'Helpers/Network/**'
+      - 'Tests/Helpers/Network/**'
+      - '.github/workflows/network-tests.yml'
+  workflow_dispatch:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ windows-latest, ubuntu-latest, macos-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Allow unprivileged datagram ICMP on Linux
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w net.ipv4.ping_group_range="0 2147483647"
+
+      - name: Run Cross-Platform Network Tests
+        run: dotnet test Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests/Vestigium.Helpers.Network.CrossPlatform.Tests.csproj --configuration Release --verbosity normal
+
+      - name: Verify ICMP refusal handling on Linux (R-07)
+        if: runner.os == 'Linux'
+        run: |
+          sudo sysctl -w net.ipv4.ping_group_range="1 0"
+          dotnet test Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests/Vestigium.Helpers.Network.CrossPlatform.Tests.csproj --configuration Release --no-build --filter "FullyQualifiedName~PR15_U04_Linux_loopback_echo|FullyQualifiedName~PR15_U06|FullyQualifiedName~PR15_U52"
