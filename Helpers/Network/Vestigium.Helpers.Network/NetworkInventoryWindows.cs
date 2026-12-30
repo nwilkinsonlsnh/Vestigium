@@ -298,8 +298,8 @@ internal static class NetworkInventoryWindows
         try
         {
             using var key = Registry.LocalMachine.OpenSubKey(TcpipParameters + @"\Interfaces\" + id);
-            Add(found, key?.GetValue("DhcpIPAddress"), AddressFamily.InterNetwork, true);
-            Add(found, key?.GetValue("IPAddress"), AddressFamily.InterNetwork, false);
+            Add(found, key?.GetValue("DhcpIPAddress"), AddressFamily.InterNetwork, true, key?.GetValue("DhcpSubnetMask"));
+            Add(found, key?.GetValue("IPAddress"), AddressFamily.InterNetwork, false, key?.GetValue("SubnetMask"));
         }
         catch (Exception)
         {
@@ -322,14 +322,27 @@ internal static class NetworkInventoryWindows
     }
 
     [SupportedOSPlatform("windows")]
-    private static void Add(List<UnicastAddress> found, object? value, AddressFamily family, bool dhcp)
+    private static void Add(List<UnicastAddress> found, object? value, AddressFamily family, bool dhcp, object? masks = null)
     {
+        var maskList = Values(masks).ToArray();
+        var index = 0;
         foreach (var raw in Values(value))
         {
+            var maskText = index < maskList.Length ? maskList[index] : null;
+            index++;
             if (!IPAddress.TryParse(raw, out var ip) || IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
                 continue;
             if (ip.AddressFamily != family)
                 continue;
+            if (family == AddressFamily.InterNetwork)
+            {
+                // Same rule as the adapter path: prefix and dotted mask always agree, and an IPv4 row always has a mask.
+                IPAddress? mask = IPAddress.TryParse(maskText, out var m) && m.AddressFamily == AddressFamily.InterNetwork ? m : null;
+                Ipv4Prefix.Agree(null, mask, out var prefix, out var dotted);
+                found.Add(new UnicastAddress(family, ip.ToString(), prefix, dotted, dhcp));
+                continue;
+            }
+
             found.Add(new UnicastAddress(family, ip.ToString(), 0, null, dhcp));
         }
     }
