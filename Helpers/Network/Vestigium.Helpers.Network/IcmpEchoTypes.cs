@@ -37,6 +37,7 @@ public sealed class IcmpEchoOptions
     public string? StatsPath { get; set; }
     public int InterfaceIndex { get; set; }
     public string? SourceAddress { get; set; }
+    public RouteFamily Family { get; set; } = RouteFamily.All;
 }
 
 public sealed record IcmpEchoReply(
@@ -46,7 +47,10 @@ public sealed record IcmpEchoReply(
     long RoundtripTimeMs,
     int Ttl,
     bool PayloadRestricted,
-    string? Detail);
+    string? Detail)
+{
+    public bool NeedsElevation { get; init; }
+}
 
 public sealed record IcmpEchoResult(
     string JobId,
@@ -61,4 +65,7 @@ public sealed record IcmpEchoResult(
     long? MaxMs,
     double? AverageMs,
     bool PayloadRestricted,
-    IReadOnlyList<IcmpEchoReply> Replies);
+    IReadOnlyList<IcmpEchoReply> Replies)
+{
+    public bool NeedsElevation { get; init; }
+}
