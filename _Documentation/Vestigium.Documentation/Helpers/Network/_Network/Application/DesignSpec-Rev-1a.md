@@ -4,7 +4,7 @@
 **Document ID:** VEST-HLP-NETWORK-DSN-000  
 **Version:** 1a  
 **Status:** Staging — monorepo release  
-**Date:** 11 November 2026  
+**Date:** 30 December 2026  
 **Binding:** `Requirements-Rev1a.md` wins on conflict  
 
 This page records *why* the library is shaped this way. It does not add requirements.
@@ -91,7 +91,11 @@ This library does not plot and will not grow a plot API.
 | `DeviceInference.cs` / `TtlSummary.cs` / `TcpMss.cs` / `TcpBanner.cs` / `SnmpSysDescrEngine.cs` | PR11 doors |
 | `PortSet.cs` / `PortScanEngine.cs` / `PortScanRollup.cs` / `ServiceConfirm.cs` / `UdpPayloads.cs` / `PortScanCsv.cs` / `PortScanJson.cs` | PR12, PR13, PR13a, and PR14 doors |
 | `TlsProbeEngine.cs` | Certificate probe. No HTTP. |
-| `Vestigium.Helpers.Network.csproj` | Version **2.1.1**. No plot package. |
+| `NetworkPlatform.cs` / `IcmpTransport.cs` | Central 3-OS dispatch and native ICMP transports (Windows iphlpapi, Linux `SOCK_DGRAM` + `MSG_ERRQUEUE`, macOS `SOCK_DGRAM`) |
+| `NetworkLinuxNetlink.cs` / `NetworkMacTables.cs` | Linux rtnetlink routes/neighbors and macOS sysctl/libproc connections, stats, routes, and neighbors |
+| `NetworkActionTypes.cs` / `NetworkHelper.Actions.cs` / `WindowsNetworkActions.cs` / `LinuxNetworkActions.cs` / `MacNetworkActions.cs` / `LinuxDBus.cs` / `MacSystemConfiguration.cs` | Cross-platform DHCP release/renew and DNS cache flush/list/register actions + D-Bus/Varlink/SystemConfiguration readers |
+| `NetworkElevation.cs` | `INetworkElevationProvider`, `NetworkOperation`, `NetworkElevation.Attach`, and typed elevation request records |
+| `Vestigium.Helpers.Network.csproj` | Version **2.2.0**, MIT license, `System.Management` (Windows WMI) and `Tmds.DBus.Protocol` (Linux D-Bus). No plot package. |
 
 ---
 
@@ -106,6 +110,7 @@ This library does not plot and will not grow a plot API.
 | PR13 | Progress total, `OpenOnly`, `ReadBanner` on the scan, lab sets, `HostsFromPrefix`, CSV. SYN stays out. |
 | PR13a | `PortScanOpenRow`. `Rows` is the grid door. `Write` uses those rows. Package 2.1.0. |
 | PR14 | Opt-in MAC, IPv6 host list, `ProbeTls`, JSON, banner never logged. Package 2.1.1. |
+| PR15 | 3-OS diagnostics gaps, streaming trace, PMTU `Mtu`/limits, subnet paging/VLSM/PTR, DNS egress/concurrency, 3-OS connections/stats/routes/neighbors, full `ProbeTls` chain/cipher/name-match, async `ProbeNeighbor`, DHCP/DNS cache actions, `INetworkElevationProvider`, 3-OS CI. Package 2.2.0. |
 
 ---
 
@@ -128,6 +133,7 @@ Scheduler package. HTTP reachability beyond the short confirm probe. Demo galler
 | 1.6 + PR14-01 | 31 Oct 2026 | Stamp package 2.1.0. |
 | 1.6 + PR14-08 | 31 Oct 2026 | Decisions 89–95. Opt-in MAC. IPv6 hosts. `ProbeTls`. JSON. Banner never logged. |
 | 1.6 + PR14-09 | 31 Oct 2026 | Stamp package 2.1.1. |
+| 1.6 + PR15-01 | 30 Dec 2026 | PR15 3-OS transports, tables, actions, elevation provider, and 3-OS CI. Stamp package 2.2.0. |
 
 ---
 
@@ -138,3 +144,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1a | 11 Nov 2026 | Nathaniel Wilkinson | Initial monorepo release. Carried forward from the prior library contract. |
+| 1b | 30 Dec 2026 | Nathaniel Wilkinson | Updated for PR15 (2.2.0): added 3-OS transports, rtnetlink/sysctl tables, DHCP/DNS actions, and `INetworkElevationProvider`. |

@@ -6,9 +6,9 @@ Workstation inventory and protocol jobs for diagnostic hosts. Not a CLI. Not `pi
 
 | Field | Value |
 |---|---|
-| Package | `Vestigium.Helpers.Network` 2.1.0 |
-| Version rule | `2.1.0` is PR12 plus the PR13 and PR13a lab doors: progress total, `OpenOnly`, `ReadBanner` on the scan, lab port sets, `HostsFromPrefix`, flat open rows, and CSV. Decision 41 stays on the single-port doors. No SYN. Do not republish an older version as if it had these doors. |
-| TFM | `net10.0` |
+| Package | `Vestigium.Helpers.Network` 2.2.0 |
+| Version rule | `2.2.0` (PR15) adds first-class Windows, Linux, and macOS support, streaming trace (`TraceStream`), PMTU `Mtu` & limits, subnet paging/VLSM/PTR, DNS egress & parallel lookups, 3-OS connections/owners/stats/routes/neighbors, full `ProbeTls` chain/cipher/name-match, cancellable `ProbeNeighborAsync`, DHCP/DNS cache actions, and `INetworkElevationProvider`. |
+| TFM | `net10.0` (Windows, Linux, macOS) |
 | APPID | `Network` (`NetworkCatalog.AppId`) |
 | EVENTID | Reserved 14500–14999 (used through 14560) |
 | Depends on | `Vestigium.Helpers.Json` 1.0.1, `Vestigium.Helpers.Analytics` 1.0.1, `Vestigium.Helpers.FileIo` 1.1.2, `Vestigium.Logging` |
@@ -20,7 +20,7 @@ Does not plot. OUI completeness is a URL fetched on request. The embedded snapsh
 ## Consume
 
 ```xml
-<PackageReference Include="Vestigium.Helpers.Network" Version="2.1.0" />
+<PackageReference Include="Vestigium.Helpers.Network" Version="2.2.0" />
 ```
 
 ```csharp
@@ -47,7 +47,7 @@ var csv = PortScanCsv.Write(scan);
 | Call | Returns | Notes |
 |---|---|---|
 | `GetWorkstation` / `GetAdapters` / `GetSnapshot` | inventory | Local stack. `NetworkAdapter.Mtu` is the interface MTU. |
-| `IcmpEcho` / `IcmpTrace` / `Pathping` | `NetworkJob<T>` | Bind set uses a bound ICMP path. |
+| `IcmpEcho` / `IcmpTrace` / `TraceStream` / `Pathping` | `NetworkJob<T>` / `IAsyncEnumerable<IcmpTraceHop>` | Native 3-OS ICMP transport, live hop streaming, and egress binding. |
 | `SummarizeTtl` | `TtlSummaryResult` | Estimated hops from existing replies. Not a trace. |
 | `TcpConnect` / `UdpProbe` | `NetworkJob<T>` | One host, one port. `Mss` and optional `Banner` on connect. |
 | `ScanPorts` | `NetworkJob<PortScanResult>` | Hosts you supply. List, range, or well-known set. Cap 1024. `Sent` is the expected probe count. |
@@ -56,7 +56,7 @@ var csv = PortScanCsv.Write(scan);
 | `PortScanCsv.Rows` | `IReadOnlyList<PortScanOpenRow>` | Flat open ports. Bind a grid. Pure. |
 | `PortScanCsv.Write` | text | Same rows as `Rows`. Banner quoted. No file write. |
 | `PortScanJson.Write` | text | Same rows as `Rows`. Banner is a field. No file write. |
-| `ProbeTls` | `NetworkJob<TlsProbeResult>` | One handshake. Subject, issuer, expiry, protocol. No HTTP. |
+| `ProbeTls` | `NetworkJob<TlsProbeResult>` | One handshake. Subject, issuer, validity, SANs, SHA-256 thumbprint, protocol, cipher suite, name match, and certificate chain. No HTTP. |
 | `ProbeDns` | `NetworkJob<DnsProbeResult>` | Answered / refused / timed out. |
 | `ProbeSnmpSysDescr` | `NetworkJob<SnmpSysDescrResult>` | One Get of `sysDescr`. Community never logged. |
 | `InferDevice` | `InferenceResult` | Pure. Evidence in, class / vendor / confidence out. |
@@ -68,12 +68,15 @@ var csv = PortScanCsv.Write(scan);
 | `GetRoutesAsync` / `GetNeighborsAsync` / `GetConnectionsAsync` | task of the same list | Token cancels the wait. It does not abort `iphlpapi`. Not a `NetworkJob`. |
 | `GetLmHostsAsync` / `GetNetBiosNamesAsync` / `GetNetBiosStatsAsync` | task of the sync result | Same hop. No second log line. |
 | `TryService` | bool, name | Blank protocol is TCP. Miss is false. No log. |
-| `ProbeNeighbor` | `NeighborProbeResult` | One-address resolve. Not called by inference. |
+| `ProbeNeighbor` / `ProbeNeighborAsync` | `NeighborProbeResult` | One-address resolve (sync and cancellable async). Not called by inference. |
 | `AddRoute` / `ChangeRoute` / `RemoveRoute` | void | Defaults throw `NetworkRouteDenied`. |
 | `CreateEchoCampaign` / `CreateShareCampaign` | campaign | Recipe persists bind when set. |
 | `ClassifyAddress` / `DescribePrefix` / `PlanByHosts` | prefix math | Scanner does not call these. `HostsFromPrefix` does. |
 | `ParseMac` / `LookupOuiAsync` / `LookupOuiPacked` | MAC / OUI | Live lookup is the URL. Packed is a stub. |
 | `Bandwidth` / `BillP95` / `BillPercentile` | amounts | No plot. |
+| `ReleaseDhcpAsync` / `RenewDhcpAsync` | `NetworkActionResult` | Cross-platform DHCP lease release and renew (Windows iphlpapi, Linux D-Bus/netlink, macOS SystemConfiguration). |
+| `FlushDnsCacheAsync` / `GetDnsCacheAsync` / `RegisterDnsAsync` | `NetworkActionResult` / `DnsCacheResult` | DNS client cache flush, enumeration, and dynamic registration with `GetActionSupport()`. |
+| `NetworkElevation.Attach(provider)` / `IsElevated` | `INetworkElevationProvider` | Optional elevation seam for `Vestigium.Helpers.Network.Elevated`. |
 | `NetworkCatalog.Register(cfg)` | void | Host-only. |
 
 ## Rules that do not move

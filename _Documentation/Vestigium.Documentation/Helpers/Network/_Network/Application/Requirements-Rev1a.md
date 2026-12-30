@@ -4,9 +4,9 @@
 **Document ID:** VEST-HLP-NETWORK-SRS-000  
 **Version:** 1a  
 **Status:** Staging — monorepo release  
-**Date:** 11 November 2026  
-**Package:** `Vestigium.Helpers.Network` **2.1.1**  
-**TFM:** `net10.0` (.NET 10 LTS) — **Windows and Linux are first-class**. Not `net10.0-windows`.  
+**Date:** 30 December 2026  
+**Package:** `Vestigium.Helpers.Network` **2.2.0**  
+**TFM:** `net10.0` (.NET 10 LTS) — **Windows, Linux, and macOS are first-class**. Not `net10.0-windows`.  
 **Companions:** `DesignSpec-Rev-1a.md`  
 
 If implementation and this file disagree, this file wins **except** where a later PR plan in this folder explicitly amends a lock and lands the amendment here in the same change.
@@ -22,7 +22,7 @@ This library does not plot and will not grow a plot API.
 | # | Decision | Locked as |
 |---|---|---|
 | 1 | Library | `net10.0` / .NET 10 LTS. Tools subscribe. No CLI host in this project. |
-| 1b | Platforms | **Windows + Linux required.** Same public API. macOS is best-effort BCL (not a v1 test gate). |
+| 1b | Platforms | **Windows, Linux, and macOS are first-class (PR15).** Same public API, with 3-OS CI (`windows-latest`, `ubuntu-latest`, `macos-latest`). |
 | 2 | Protocols, not shells | ICMP / DNS / ARP-ND / stack tables / routing APIs / prefix math / MAC / bandwidth math. No process spawn on either OS. |
 | 3 | Name Ping | Alias of IcmpEcho for PingIQ. JSONL kind is `icmpEcho`. |
 | 4 | Default echo count | **4**. Override `>= 1`, or `0` continuous. |
@@ -32,14 +32,14 @@ This library does not plot and will not grow a plot API.
 | 8–10 | Json stats | Recipe `.json`, stats `.jsonl` via Vestigium.Helpers.Json. Append one compact line. |
 | 11 | route write | **Print both OS, both families.** Write is Option C. Missing admin / `CAP_NET_ADMIN` → `NetworkRouteDenied`. Never spawn `route` / `ip` / `netsh`. |
 | 11b | IPv6 routes | Print required both OS. Write allowed under 11. Default `::/0` is not offered (§34). |
-| 12 | Snapshot | Read-only interface snapshot. Same object both OS. |
+| 12 | Snapshot | Read-only interface snapshot across Windows, Linux, and macOS, with Linux `/sys/class/net` + D-Bus and macOS `SystemConfiguration` enrichment (PR15). |
 | 13 | Windows-only | NetBIOS. Not emulated with Samba/`nmblookup`. |
 | 14 | Logging | HelperLog audit. APPID Network. |
 | 15 | Two JSONL channels | Audit under Vestigium.Logging data dir. Stats under Network campaign dir. |
 | 16 | IPv4 and IPv6 | First-class both OS. |
 | 17 | Probe | On-box only. |
-| 18 | Linux ICMP | BCL `Ping` / unprivileged ICMP DGRAM when the kernel allows it. No `ping(8)`. |
-| 19 | Linux payload | Custom Echo buffer rejected → empty retry + `PayloadRestricted`. |
+| 18 | Cross-platform ICMP | Windows `IcmpSendEcho2Ex`/`Icmp6SendEcho2`; Linux `SOCK_DGRAM` ICMP with `IP_RECVERR`/`IPV6_RECVERR` (`MSG_ERRQUEUE`) and raw fallback; macOS `SOCK_DGRAM` ICMP. No `ping(8)` (PR15). |
+| 19 | Linux/macOS payload & elevation | Custom Echo buffer or socket refusal reports `PayloadRestricted` or `NeedsElevation` and routes through `INetworkElevationProvider` when attached (PR15). |
 | 20 | Subnet calculator | IPv4 **and** IPv6. Shipped. |
 | 21 | Classful | A/B/C/D/E is a label from the first IPv4 octet. It never selects the mask. |
 | 22 | IPv6 class | `TraditionalClass = None`. |
@@ -146,13 +146,14 @@ Spawn CLI tools. Install cron/schtasks/systemd. HTTP reachability client beyond 
 | PR13 | Lab doors on 2.0.0. Progress total, `OpenOnly`, `ReadBanner`, lab sets, `HostsFromPrefix`, CSV. |
 | PR13a | Flat open row. `Rows` is the grid door. `Write` uses those rows. Package 2.1.0. |
 | PR14 | Opt-in MAC, IPv6 host list, `ProbeTls`, JSON, banner never logged. Package 2.1.1 — **shipped**. |
-| later | Scheduler package; macOS as a test gate; repo Linux CI |
+| PR15 | Cross-platform diagnostics gaps (Windows, Linux, macOS), streaming trace, PMTU `Mtu` & bounds, subnet VLSM/paging/PTR, DNS concurrency/egress, 3-OS connections/stats/routes/neighbors, full `ProbeTls` chain/cipher/name-match, async `ProbeNeighbor`, DHCP/DNS cache actions, `INetworkElevationProvider`, 3-OS CI. Package 2.2.0. |
+| later | Scheduler package; `Vestigium.Helpers.Network.Elevated` 1.0.0 |
 
 ---
 
 ## 15. Acceptance
 
-PR01–PR13 stand. PR13a accepts decisions 84–88. PR14 accepts decisions 89–95. Decision 74 (no SYN) and Decision 58 (no CIDR inside the scan) stay.
+PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80, 89, 92, and 93 and adds decisions 96–105 (3-OS support, streaming trace, PMTU `Mtu` & limits, subnet paging/`LimitToRequested`/`NetworkCount`/`PtrZones`, DNS concurrency/egress/ServFail, 3-OS connection owners/stats/routes/neighbors, full `ProbeTls` inspection, cancellable `ProbeNeighborAsync`, DHCP/DNS cache actions, and `INetworkElevationProvider`). Decision 74 (no SYN) and Decision 58 (no CIDR inside the scan) stay.
 
 ## Document control
 
@@ -167,6 +168,7 @@ PR01–PR13 stand. PR13a accepts decisions 84–88. PR14 accepts decisions 89–
 | 1.6 + PR13A-03 | 31 Oct 2026 | PR13a doors. Decisions 84–88. Flat open row. |
 | 1.6 + PR14-08 | 31 Oct 2026 | PR14 doors. Decisions 89–95. Stamp 2.1.0. Opt-in MAC. IPv6 hosts. `ProbeTls`. JSON. Banner never logged. |
 | 1.6 + PR14-09 | 31 Oct 2026 | Stamp package 2.1.1. PR14 shipped. |
+| 1.6 + PR15-01 | 30 Dec 2026 | PR15 cross-platform diagnostics gaps, elevation provider, DHCP/DNS actions, 3-OS CI. Stamp package 2.2.0. |
 
 ---
 
@@ -177,3 +179,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1a | 11 Nov 2026 | Nathaniel Wilkinson | Initial monorepo release. Carried forward from the prior library contract. |
+| 1b | 30 Dec 2026 | Nathaniel Wilkinson | Updated for PR15 (2.2.0): Windows, Linux, and macOS first-class support, new diagnostics APIs, DHCP/DNS actions, and `INetworkElevationProvider`. |
