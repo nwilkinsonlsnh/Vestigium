@@ -107,17 +107,42 @@ public sealed class PR01PlatformAndSessionTests
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, dirMode);
             Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, sockMode);
 
-            // Wrong expected client PID is refused by UnixSocketChannel.ConnectToClientAsync
-            var acceptTask = listener.AcceptHelperAsync(
+            // 1. Matching peer credentials succeed on both sides.
+            var acceptOkTask = listener.AcceptHelperAsync(
+                expectRoot: false,
+                expectedHelperPid: Environment.ProcessId,
+                allowedSameUserUid: PeerCheck.GetCurrentEffectiveUid(),
+                CancellationToken.None);
+            await using (var clientOk = await UnixSocketChannel.ConnectToClientAsync(
+                listener.SocketPath,
+                expectedClientPid: Environment.ProcessId,
+                expectedClientUid: PeerCheck.GetCurrentUid(),
+                CancellationToken.None))
+            {
+                await using var serverOk = await acceptOkTask;
+                Assert.NotNull(clientOk);
+                Assert.NotNull(serverOk);
+            }
+
+            // 2. Wrong expected client PID is refused by UnixSocketChannel.ConnectToClientAsync.
+            await using var listener2 = UnixSocketListener.Create();
+            var acceptRejectTask = listener2.AcceptHelperAsync(
                 expectRoot: false,
                 expectedHelperPid: Environment.ProcessId,
                 allowedSameUserUid: PeerCheck.GetCurrentEffectiveUid(),
                 CancellationToken.None);
 
             await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-                UnixSocketChannel.ConnectToClientAsync(listener.SocketPath, expectedClientPid: Environment.ProcessId + 99999, expectedClientUid: PeerCheck.GetCurrentUid(), CancellationToken.None));
+                UnixSocketChannel.ConnectToClientAsync(listener2.SocketPath, expectedClientPid: Environment.ProcessId + 99999, expectedClientUid: PeerCheck.GetCurrentUid(), CancellationToken.None));
 
-            await using var accepted = await acceptTask;
+            // Peer closed immediately after rejecting, so listener side may either complete or refuse with UnauthorizedAccessException on macOS.
+            try
+            {
+                await using var _ = await acceptRejectTask;
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
         }
 
         // Private directory is removed on dispose (R-17).
