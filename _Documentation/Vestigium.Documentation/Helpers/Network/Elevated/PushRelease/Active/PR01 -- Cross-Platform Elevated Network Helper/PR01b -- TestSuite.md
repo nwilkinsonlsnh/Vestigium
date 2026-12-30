@@ -2,7 +2,7 @@
 
 **Application:** Vestigium.Helpers.Network.Elevated
 **Document ID:** VEST-HLP-NETWORK-ELEVATED-PR01-TEST
-**Version:** 1
+**Version:** 2
 **Status:** Draft
 **Date:** 29 December 2026
 **Companions:** `PR01 -- Requirements.md`, `PR01a -- Implementation.md`, `PR01c -- Documentation.md`
@@ -32,7 +32,7 @@ The tests run the host logic in-process or as the same user through a test launc
 | U-08 | R-17, R-18 | Socket modes and a wrong peer. | `0700` and `0600`; the wrong peer is refused. | Linux, macOS |
 | U-09 | R-19 | A wrong token or version. | The channel closes. | All |
 | U-10 | R-20, R-29 | Locate the helper. | Only `elevated/<rid>/`; executable on Unix. | All |
-| U-11 | R-21 to R-25 | Start, stop, an already elevated process, idle timeout and a declined start. | As specified. | All |
+| U-11 | R-21 to R-25 | Start, stop, an already elevated process, the 5-minute idle timeout of an interactive session, a one-command session and a declined start. | As specified; the helper exits after 5 idle minutes, and a one-command session ends when the command finishes. | All |
 | U-12 | R-26 to R-30, R-32 | Pack the project. | Six `tools/<rid>/` folders, no `.pdb`, the `.targets` files, MIT and 1.0.0. | All |
 
 ---
@@ -45,6 +45,7 @@ The tests run the host logic in-process or as the same user through a test launc
 | T-02 | R-25 | Decline the prompt. | `Declined`. | `Declined`. | `Declined`. |
 | T-03 | R-06 | Run each supported operation. | Succeeds. | Succeeds. | Succeeds. |
 | T-04 | R-23 | Close the client. | The helper exits. | The helper exits. | The helper exits. |
+| T-07 | R-21, R-23 | Start an interactive session and leave it idle for 5 minutes; run a one-command session. | The helper exits after 5 minutes; the helper exits when the command finishes. | The helper exits after 5 minutes; the helper exits when the command finishes. | The helper exits after 5 minutes; the helper exits when the command finishes. |
 | T-05 | R-15 | Use a `setcap` helper. | Not applicable. | No prompt for socket operations. | Not applicable. |
 | T-06 | R-34 | Publish with vNugetPub. | 1.0.0 is on NuGet. | 1.0.0 is on NuGet. | 1.0.0 is on NuGet. |
 
@@ -61,3 +62,4 @@ The tests run the host logic in-process or as the same user through a test launc
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 29 Dec 2026 | Nathaniel Wilkinson | Initial draft of the PR01 test cases. |
+| 2 | 29 Dec 2026 | Nathaniel Wilkinson | Updated the lifetime cases for the 5-minute idle timeout and one-command sessions. |

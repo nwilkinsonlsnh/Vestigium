@@ -2,7 +2,7 @@
 
 **Application:** Vestigium.Helpers.Network.Elevated
 **Document ID:** VEST-HLP-NETWORK-ELEVATED-PR01-IMP
-**Version:** 1
+**Version:** 2
 **Status:** Draft
 **Date:** 29 December 2026
 **Companions:** `PR01 -- Requirements.md`, `PR01b -- TestSuite.md`, `PR01c -- Documentation.md`
@@ -63,6 +63,8 @@ The parts are the same as in section 8 of `PR01 -- Requirements.md`.
 ## 5. Session (PR01.05)
 
 - `ElevatedNetworkProvider` owns one session and serializes requests over the channel.
+- The session kind decides the lifetime: an interactive session ends on `StopAsync` or after 5 minutes without a request, and a one-command session ends as soon as the command finishes.
+- `MacDhcpCommand` runs `/usr/sbin/ipconfig` with an argument list and no shell, after checking the interface name against the system's interface list.
 - `MacDhcpCommand` holds the fixed `/usr/sbin/ipconfig` call.
 
 ---
@@ -91,3 +93,4 @@ As section 7 of `PR01 -- Requirements.md`.
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 29 Dec 2026 | Nathaniel Wilkinson | Initial draft of the PR01 implementation. |
+| 2 | 29 Dec 2026 | Nathaniel Wilkinson | Described the session lifetimes of the least-privilege model. |

@@ -13,10 +13,11 @@ This is part 02 of the 12 slices of the Vestigium-CLI 1.4.0 release, in the orde
 
 Done means:
 
-- A host attaches the elevation provider and opens one elevated session on request.
-- Windows shows UAC, and Linux and macOS ask through `sudo` in the terminal.
+- A host attaches the elevation provider and opens one elevated session on request. In this release the host is the Vestigium console: `enable` in the interactive console, and `vestigium --enable <tool> ...` from a normal shell. Later, GUI applications such as PingIQ, TraceIQ and NicIQ can use the same package to elevate one action.
+- Windows shows UAC, and Linux and macOS ask through `sudo` in the terminal, or through `pkexec` on a desktop.
+- The host process stays unprivileged. Only the allow-listed privileged operations run inside the helper.
 - The helper runs only the allow-listed operations with checked inputs.
-- The helper exits when the session ends.
+- The helper exits when the session ends: on `disable` or console exit in the interactive console, after 5 minutes without a request, or as soon as the one command of `--enable` finishes.
 - `Vestigium.Helpers.Network.Elevated` 1.0.0 is on NuGet.
 
 ## 2. Motivation
@@ -52,7 +53,8 @@ A `Q-` number refers to a decision in section 4.
 | `GetConnections` | The fields of `NetworkConnectionQuery` | vNetstat |
 | `ProbeNeighbor` | One IPv4 or IPv6 address and a timeout | vArp, only when access is refused |
 | `ReleaseDhcp`, `RenewDhcp` | An interface index that exists on the machine | vIpConfig `/release`, `/renew` |
-| `FlushDnsCache`, `GetDnsCache`, `RegisterDns` | No input | vIpConfig `/flushdns`, `/displaydns`, `/registerdns` |
+| `FlushDnsCache`, `RegisterDns` | No input | vIpConfig `/flushdns`, `/registerdns` |
+| `GetDnsCache` | No input | vIpConfig `/displaydns`, only where reading the cache needs rights, which is Linux with systemd-resolved. On Windows `/displaydns` reads the cache in normal mode |
 
 | ID | Requirement |
 |---|---|
@@ -81,9 +83,9 @@ A `Q-` number refers to a decision in section 4.
 
 | ID | Requirement |
 |---|---|
-| R-21 | `ElevatedNetworkProvider` implements `INetworkElevationProvider`. `StartAsync` opens the session and enables it. `StopAsync` disables it and shuts the helper down. |
+| R-21 | `ElevatedNetworkProvider` implements `INetworkElevationProvider`. `StartAsync` opens the session and enables it. `StopAsync` disables it and shuts the helper down. The provider has two session kinds: an interactive session, started by `enable`, which serves privileged operations until it ends, and a one-command session, started by `vestigium --enable <tool> ...`, which serves that one command and ends as soon as it finishes (Q-07). |
 | R-22 | When the process is already elevated, `StartAsync` enables the provider without starting a helper. The macOS DHCP release of R-10 is then run by the provider in the same process. |
-| R-23 | The helper exits when the channel closes, when the client process ends, on `Shutdown`, or after 15 minutes without a request. |
+| R-23 | The helper exits when the channel closes, when the client process ends, or on `Shutdown`. In an interactive session it also exits after 5 minutes without a request, like the `sudo` timestamp, and the provider reports that the session ended so the console can return to normal mode. In a one-command session the client stops the helper as soon as the command finishes (Q-07). |
 | R-24 | On Linux and macOS the helper leaves the terminal's foreground process group after it connects, so Ctrl+C in the console cancels a request through `Cancel` and does not end the session. |
 | R-25 | A failed start returns a result with `Declined`, `NotAvailable` or `Failed` and a reason. Nothing is retried without a new request. |
 
@@ -115,8 +117,10 @@ A `Q-` number refers to a decision in section 4.
 | Q-02 | 2026-12-29 | Resolved | Design | The package depends on `Vestigium.Helpers.Network` and plugs in through `INetworkElevationProvider`. | Avoids a circular dependency and reuses the library's implementations. |
 | Q-03 | 2026-12-29 | Resolved | Design | UAC on Windows, `sudo` on Linux and macOS, optional `pkexec` and `setcap` on Linux. | The standard elevation path of each system. |
 | Q-04 | 2026-12-29 | Resolved | Design | The helper hosts the pipe on Windows; the client hosts the socket on Linux and macOS. | Keeps the socket owned by the normal user and leaves no root-owned file. |
-| Q-05 | 2026-12-29 | Resolved | Design | One fixed macOS system command is allowed for DHCP release. | macOS has no public API for releasing a DHCP lease. |
+| Q-05 | 2026-12-29 | Resolved | User | One fixed macOS system command is allowed for DHCP release: `/usr/sbin/ipconfig set <interface> NONE`, and `DHCP` to restore it, with no shell and a validated interface name. | Accepted by the user. macOS has no public API for releasing a DHCP lease. |
 | Q-06 | 2026-12-29 | Resolved | Design | `setcap` is documented as a partial option. | File capabilities do not grant D-Bus authorization or access to other users' processes. |
+| Q-07 | 2026-12-29 | Resolved | User | Least privilege: the console stays unprivileged, `enable` starts the helper for privileged operations only, the helper exits on `disable`, on console exit, or after 5 idle minutes, and `--enable` elevates one command. The helper package stays in this release. | Chosen by the user, so admin rights are held only while they are needed. |
+| Q-08 | 2026-12-29 | Resolved | User | `/displaydns` works in normal mode where the system allows reading the cache without rights. `GetDnsCache` stays on the allow-list for Linux, where systemd-resolved requires administrator authentication to dump the cache. | Chosen by the user. |
 
 No question is open.
 
@@ -176,3 +180,4 @@ The documentation is on `documentation/PR01-Helpers-Network-Elevated-cross-platf
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 29 Dec 2026 | Nathaniel Wilkinson | Initial draft for Helpers.Network.Elevated PR01: Cross-Platform Elevated Network Helper. |
+| 2 | 29 Dec 2026 | Nathaniel Wilkinson | Applied the least-privilege model: the console's `enable` and `--enable` are the consumers, the idle timeout is 5 minutes, and a one-command session ends when the command finishes. Recorded the accepted macOS DHCP release command and `/displaydns` in normal mode. |
