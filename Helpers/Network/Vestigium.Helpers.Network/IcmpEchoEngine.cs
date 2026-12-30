@@ -84,138 +84,190 @@ internal static class IcmpEchoEngine
                 "Continuous jobs longer than one minute require an Interval of at least 1 second.");
         }
 
-        if (o.AllowBurst || o.Interval >= IcmpEchoOptions.MinContinuousInterval) return;
-        HelperLog.Reject(HelperLog.AppIds.Network, HelperLog.Subcategories.Icmp, nameof(Guard), "interval below 200ms");
+        if (o.AllowBurst || o.Interval >= IcmpEchoOptions.MinContinuousInterval)
+            return;
+
+        HelperLog.Reject(HelperLog.AppIds.Network, HelperLog.Subcategories.Icmp, nameof(Guard), "continuous interval below 200ms");
         throw new ArgumentOutOfRangeException(
             nameof(o.Interval),
             "Continuous jobs require an Interval of at least 200 ms unless AllowBurst is set.");
     }
 
-    private static async Task<IcmpEchoResult> RunAsync(
+    internal static async Task<IcmpEchoResult> RunAsync(
         string jobId,
         string target,
         IcmpEchoOptions options,
         CancellationToken token,
         IProgress<NetworkProgress>? progress)
     {
-        var pinned = EgressBind.IsPinned(options.InterfaceIndex, options.SourceAddress);
-        NetworkLog.Pending(
-            HelperLog.Subcategories.Icmp,
-            $"recipe job={jobId} target={target} count={options.Count} timeoutMs={(int)options.Timeout.TotalMilliseconds} buffer={options.BufferSize} intervalMs={(int)options.Interval.TotalMilliseconds} bound={pinned}");
-
         var replies = new List<IcmpEchoReply>();
-        var payloadRestricted = false;
-        var warnedPayload = false;
-        string? resolved = null;
-        var started = Stopwatch.StartNew();
         var buffer = new byte[options.BufferSize];
-        var pingOptions = new PingOptions(options.Ttl, options.DontFragment);
-        var timeoutMs = Math.Clamp((int)options.Timeout.TotalMilliseconds, IcmpEchoOptions.MinTimeoutMs, IcmpEchoOptions.MaxTimeoutMs);
+        Array.Fill(buffer, (byte)'v');
+
+        IPAddress resolved;
+        try
+        {
+            resolved = await IcmpTransportFactory.ResolveTargetAsync(target, options.Family, options.SourceAddress, token).ConfigureAwait(false);
+        }
+        catch (SocketException ex)
+        {
+            return new IcmpEchoResult(
+                jobId, target, null, NetworkJobStatus.Failed,
+                0, 0, 0, 0, null, null, null, false,
+                [new IcmpEchoReply(1, IcmpEchoStatus.Failed, null, 0, 0, false, ex.Message)]);
+        }
+
+        var resolvedText = resolved.ToString();
+        var transport = IcmpTransportFactory.Current;
+        var started = Stopwatch.StartNew();
+        var sequence = 0;
+        var status = NetworkJobStatus.Success;
+        var payloadRestricted = false;
+        var needsElevation = false;
 
         try
         {
-            using var ping = pinned ? null : new Ping();
-            var sequence = 0;
-            while (!token.IsCancellationRequested)
+            while (true)
             {
-                var budget = timeoutMs;
-                if (options.MaxDuration is { } cap)
-                {
-                    var left = cap - started.Elapsed;
-                    if (left <= TimeSpan.Zero)
-                        break;
-                    budget = Math.Min(timeoutMs, Math.Max(1, (int)left.TotalMilliseconds));
-                }
+                token.ThrowIfCancellationRequested();
                 if (options.Count > 0 && sequence >= options.Count)
+                    break;
+                if (options.MaxDuration is { } max && started.Elapsed >= max)
                     break;
 
                 sequence++;
-                var reply = pinned
-                    ? await BoundIcmpEcho.SendAsync(target, buffer, budget, options, sequence, token).ConfigureAwait(false)
-                    : await SendOnceAsync(ping!, target, buffer, budget, pingOptions, sequence, token).ConfigureAwait(false);
-                if (reply.PayloadRestricted)
+                var budget = (int)options.Timeout.TotalMilliseconds;
+                if (options.MaxDuration is { } limit)
                 {
-                    payloadRestricted = true;
-                    buffer = [];
-                    if (!warnedPayload)
+                    var left = (int)(limit - started.Elapsed).TotalMilliseconds;
+                    if (left <= 0)
                     {
-                        NetworkLog.Warning(HelperLog.Subcategories.Icmp, $"payload restricted job={jobId}; retrying empty buffer");
-                        warnedPayload = true;
+                        sequence--;
+                        break;
                     }
+
+                    budget = Math.Min(budget, Math.Max(10, left));
                 }
 
-                resolved ??= reply.Address;
+                var req = new IcmpProbeRequest(
+                    resolved,
+                    buffer,
+                    budget,
+                    options.Ttl,
+                    options.DontFragment,
+                    options.InterfaceIndex,
+                    options.SourceAddress,
+                    sequence);
+
+                var probe = await transport.SendAsync(req, token).ConfigureAwait(false);
+                if (probe.PayloadRestricted)
+                    payloadRestricted = true;
+                if (probe.NeedsElevation)
+                    needsElevation = true;
+
+                var reply = new IcmpEchoReply(
+                    sequence,
+                    probe.Status,
+                    probe.Address ?? resolvedText,
+                    probe.RoundtripTimeMs,
+                    probe.Ttl,
+                    probe.PayloadRestricted,
+                    probe.Detail)
+                {
+                    NeedsElevation = probe.NeedsElevation
+                };
+
                 replies.Add(reply);
                 progress?.Report(new NetworkProgress
                 {
                     JobId = jobId,
                     Phase = "Echo",
-                    Sent = replies.Count,
+                    Sent = sequence,
                     Received = replies.Count(r => r.Status == IcmpEchoStatus.Success),
                     Sequence = sequence,
                     LastStatus = reply.Status.ToString(),
                     LastRoundtripMs = reply.RoundtripTimeMs
                 });
 
+                if (probe.Status == IcmpEchoStatus.ProtocolForbidden)
+                {
+                    var route = NetworkElevation.Route(NetworkOperation.IcmpEcho, supportedInProcess: true);
+                    if (route == ElevationRoute.UseProvider && sequence == 1)
+                    {
+                        var elevReq = new IcmpEchoElevationRequest(
+                            target,
+                            options.Count,
+                            (int)options.Timeout.TotalMilliseconds,
+                            (int)options.Interval.TotalMilliseconds,
+                            options.BufferSize,
+                            options.Ttl,
+                            options.DontFragment,
+                            options.MaxDuration.HasValue ? (int)options.MaxDuration.Value.TotalMilliseconds : null,
+                            options.AllowBurst,
+                            options.InterfaceIndex,
+                            options.SourceAddress,
+                            options.Family);
+                        return await NetworkElevation.Current!.ExecuteAsync<IcmpEchoElevationRequest, IcmpEchoResult>(
+                            NetworkOperation.IcmpEcho, elevReq, null, token).ConfigureAwait(false);
+                    }
+                    break;
+                }
+
                 if (options.Count > 0 && sequence >= options.Count)
                     break;
-                if (options.MaxDuration is { } after && started.Elapsed >= after)
+                if (options.MaxDuration is { } afterMax && started.Elapsed >= afterMax)
                     break;
-                if (options.Interval <= TimeSpan.Zero) continue;
-                var gap = options.Interval;
-                if (options.MaxDuration is { } remain)
+
+                if (options.Interval > TimeSpan.Zero)
                 {
-                    var left = remain - started.Elapsed;
-                    if (left <= TimeSpan.Zero)
-                        break;
-                    if (gap > left)
-                        gap = left;
+                    var delay = options.Interval;
+                    if (options.MaxDuration is { } remLimit)
+                    {
+                        var remaining = remLimit - started.Elapsed;
+                        if (remaining <= TimeSpan.Zero)
+                            break;
+                        if (delay > remaining)
+                            delay = remaining;
+                    }
+
+                    await Task.Delay(delay, token).ConfigureAwait(false);
                 }
-                try { await Task.Delay(gap, token).ConfigureAwait(false); }
-                catch (OperationCanceledException) { break; }
             }
         }
         catch (OperationCanceledException)
         {
+            status = NetworkJobStatus.Cancelled;
         }
 
         var sent = replies.Count;
-        var received = replies.Count(r => r.Status == IcmpEchoStatus.Success);
-        var lost = Math.Max(0, sent - received);
-        var successTimes = replies.Where(r => r.Status == IcmpEchoStatus.Success).Select(r => r.RoundtripTimeMs).ToArray();
-        var protocolForbidden = replies.Exists(r => r.Status == IcmpEchoStatus.ProtocolForbidden);
-        var status = DecideStatus(token.IsCancellationRequested, options.Count, sent, received, protocolForbidden);
-        var (min, max, avg) = SummarizeTimes(successTimes);
+        var ok = replies.Where(r => r.Status == IcmpEchoStatus.Success).ToList();
+        var received = ok.Count;
+        var lost = sent - received;
+        var loss = sent == 0 ? 0 : Math.Round(lost * 100.0 / sent, 2);
+        long? min = received > 0 ? ok.Min(r => r.RoundtripTimeMs) : null;
+        long? maxMs = received > 0 ? ok.Max(r => r.RoundtripTimeMs) : null;
+        double? avg = received > 0 ? Math.Round(ok.Average(r => r.RoundtripTimeMs), 2) : null;
 
-        var loss = sent == 0 ? 0 : 100.0 * lost / sent;
-        var result = new IcmpEchoResult(
-            jobId, target, resolved, status, sent, received, lost, loss,
-            min, max, avg,
-            payloadRestricted, replies);
-
-        var line = $"{status} job={jobId} target={target} sent={sent} recv={received} loss={loss:0.#} payloadRestricted={payloadRestricted} bound={pinned}";
-        if (protocolForbidden)
-            NetworkLog.IcmpForbidden(line);
-        else
-            LogFinished(status, line);
-        return result;
+        return new IcmpEchoResult(
+            jobId,
+            target,
+            resolvedText,
+            status,
+            sent,
+            received,
+            lost,
+            loss,
+            min,
+            maxMs,
+            avg,
+            payloadRestricted,
+            replies)
+        {
+            NeedsElevation = needsElevation
+        };
     }
 
-    internal static NetworkJobStatus DecideStatus(bool cancelled, int count, int sent, int received, bool protocolForbidden)
-    {
-        if (cancelled && (count == 0 || sent < count))
-            return NetworkJobStatus.Cancelled;
-        if (received > 0)
-            return NetworkJobStatus.Success;
-        return protocolForbidden ? NetworkJobStatus.Failed : NetworkJobStatus.TimedOut;
-    }
-
-    internal static (long? Min, long? Max, double? Average) SummarizeTimes(IReadOnlyList<long> successTimes)
-        => successTimes.Count == 0
-            ? (null, null, null)
-            : (successTimes.Min(), successTimes.Max(), successTimes.Average());
-
-    internal static void LogFinished(NetworkJobStatus status, string line)
+internal static void LogFinished(NetworkJobStatus status, string line)
     {
         switch (status)
         {
@@ -235,52 +287,12 @@ internal static class IcmpEchoEngine
         }
     }
 
-    private static async Task<IcmpEchoReply> SendOnceAsync(
-        Ping ping, string target, byte[] buffer, int timeoutMs, PingOptions pingOptions, int sequence, CancellationToken token)
+    internal static NetworkJobStatus DecideStatus(bool cancelled, int targetCount, int sent, int received, bool protocolForbidden = false)
     {
-        try
-        {
-            PingReply reply;
-            try
-            {
-                reply = await ping.SendPingAsync(target, TimeSpan.FromMilliseconds(timeoutMs), buffer, pingOptions, token).ConfigureAwait(false);
-            }
-            catch (PlatformNotSupportedException) when (buffer.Length > 0)
-            {
-                reply = await ping.SendPingAsync(target, TimeSpan.FromMilliseconds(timeoutMs), [], pingOptions, token).ConfigureAwait(false);
-                return Map(reply, sequence, payloadRestricted: true);
-            }
-
-            return Map(reply, sequence, payloadRestricted: false);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (PingException ex)
-        {
-            var forbidden = IsForbidden(ex);
-            return new IcmpEchoReply(
-                Sequence: sequence,
-                Status: forbidden ? IcmpEchoStatus.ProtocolForbidden : IcmpEchoStatus.Failed,
-                Address: null, RoundtripTimeMs: 0, Ttl: 0, PayloadRestricted: false,
-                Detail: ex.InnerException?.Message ?? ex.Message);
-        }
-        catch (SocketException ex)
-        {
-            return new IcmpEchoReply(sequence, IcmpEchoStatus.Failed, null, 0, 0, false, ex.Message);
-        }
-        catch (PlatformNotSupportedException ex)
-        {
-            return new IcmpEchoReply(sequence, IcmpEchoStatus.ProtocolForbidden, null, 0, 0, true, ex.Message);
-        }
-    }
-
-    private static IcmpEchoReply Map(PingReply reply, int sequence, bool payloadRestricted)
-    {
-        var status = MapStatus(reply.Status);
-        var address = MapAddress(reply.Address);
-        var ttl = 0;
-        try { ttl = reply.Options?.Ttl ?? 0; } catch (NotSupportedException) { }
-        return new IcmpEchoReply(sequence, status, address, reply.RoundtripTime, ttl, payloadRestricted,
-            reply.Status == IPStatus.Success ? null : reply.Status.ToString());
+        if (cancelled) return NetworkJobStatus.Cancelled;
+        if (protocolForbidden) return NetworkJobStatus.Failed;
+        if (received > 0) return NetworkJobStatus.Success;
+        return sent > 0 ? NetworkJobStatus.TimedOut : NetworkJobStatus.Failed;
     }
 
     internal static IcmpEchoStatus MapStatus(IPStatus status) => status switch
@@ -304,6 +316,8 @@ internal static class IcmpEchoEngine
         for (var cur = ex; cur is not null; cur = cur.InnerException)
         {
             if (cur is PlatformNotSupportedException) return true;
+            if (cur is SocketException se && se.SocketErrorCode is SocketError.AccessDenied or SocketError.ProtocolNotSupported)
+                return true;
             var message = cur.Message;
             if (message.Contains("not permitted", StringComparison.OrdinalIgnoreCase)
                 || message.Contains("Access denied", StringComparison.OrdinalIgnoreCase)

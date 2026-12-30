@@ -1,0 +1,1071 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+
+namespace Vestigium.Helpers.Network;
+
+internal sealed record IcmpProbeRequest(
+    IPAddress Destination,
+    byte[] Payload,
+    int TimeoutMs,
+    int Ttl,
+    bool DontFragment,
+    int InterfaceIndex,
+    string? SourceAddress,
+    int Sequence);
+
+internal sealed record IcmpProbeReply(
+    IcmpEchoStatus Status,
+    string? Address,
+    long RoundtripTimeMs,
+    double RoundtripMs,
+    int Ttl,
+    bool PayloadRestricted,
+    bool IsTooBig,
+    bool NeedsElevation,
+    string? Detail);
+
+internal interface IIcmpTransport
+{
+    Task<IcmpProbeReply> SendAsync(IcmpProbeRequest request, CancellationToken token);
+}
+
+internal static class IcmpTransportFactory
+{
+    private static readonly AsyncLocal<IIcmpTransport?> TestOverride = new();
+
+    public static IIcmpTransport Current =>
+        TestOverride.Value ?? NetworkPlatform.Dispatch<IIcmpTransport>(
+            static () => WindowsIcmpTransport.Instance,
+            static () => LinuxIcmpTransport.Instance,
+            static () => MacIcmpTransport.Instance,
+            static () => UnsupportedIcmpTransport.Instance);
+
+    internal static IDisposable UseForTests(IIcmpTransport transport)
+    {
+        var previous = TestOverride.Value;
+        TestOverride.Value = transport;
+        return new Scope(previous);
+    }
+
+    private sealed class Scope(IIcmpTransport? previous) : IDisposable
+    {
+        public void Dispose() => TestOverride.Value = previous;
+    }
+
+    public static async Task<IPAddress> ResolveTargetAsync(
+        string target,
+        RouteFamily family,
+        string? sourceAddress,
+        CancellationToken token)
+    {
+        if (IPAddress.TryParse(target, out var literal))
+        {
+            if (family == RouteFamily.Pv4 && literal.AddressFamily != AddressFamily.InterNetwork)
+                throw new ArgumentException($"Target '{target}' is not an IPv4 address.", nameof(target));
+            if (family == RouteFamily.Pv6 && literal.AddressFamily != AddressFamily.InterNetworkV6)
+                throw new ArgumentException($"Target '{target}' is not an IPv6 address.", nameof(target));
+            return literal;
+        }
+
+        AddressFamily? preferred = family switch
+        {
+            RouteFamily.Pv4 => AddressFamily.InterNetwork,
+            RouteFamily.Pv6 => AddressFamily.InterNetworkV6,
+            _ => null
+        };
+
+        if (preferred is null && !string.IsNullOrWhiteSpace(sourceAddress) && IPAddress.TryParse(sourceAddress.Trim(), out var src))
+            preferred = src.AddressFamily;
+
+        var addresses = await Dns.GetHostAddressesAsync(target, token).ConfigureAwait(false);
+        if (preferred is { } pref)
+        {
+            var match = Array.Find(addresses, a => a.AddressFamily == pref);
+            if (match is not null)
+                return match;
+            if (family != RouteFamily.All)
+                throw new SocketException((int)SocketError.HostNotFound);
+        }
+
+        return Array.Find(addresses, a => a.AddressFamily == AddressFamily.InterNetwork)
+            ?? Array.Find(addresses, a => a.AddressFamily == AddressFamily.InterNetworkV6)
+            ?? throw new SocketException((int)SocketError.HostNotFound);
+    }
+
+    internal static byte[] BuildEchoPacket(AddressFamily family, ushort id, ushort seq, byte[] payload)
+    {
+        var packet = new byte[8 + payload.Length];
+        packet[0] = family == AddressFamily.InterNetworkV6 ? (byte)128 : (byte)8;
+        packet[1] = 0;
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(4, 2), id);
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(6, 2), seq);
+        if (payload.Length > 0)
+            Buffer.BlockCopy(payload, 0, packet, 8, payload.Length);
+
+        if (family == AddressFamily.InterNetwork)
+        {
+            var checksum = ComputeChecksum(packet);
+            BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(2, 2), checksum);
+        }
+
+        return packet;
+    }
+
+    internal static ushort ComputeChecksum(ReadOnlySpan<byte> data)
+    {
+        uint sum = 0;
+        var i = 0;
+        while (i + 1 < data.Length)
+        {
+            sum += (uint)((data[i] << 8) | data[i + 1]);
+            i += 2;
+        }
+
+        if (i < data.Length)
+            sum += (uint)(data[i] << 8);
+
+        while ((sum >> 16) != 0)
+            sum = (sum & 0xFFFF) + (sum >> 16);
+
+        return (ushort)~sum;
+    }
+}
+
+internal sealed class UnsupportedIcmpTransport : IIcmpTransport
+{
+    public static readonly UnsupportedIcmpTransport Instance = new();
+
+    public Task<IcmpProbeReply> SendAsync(IcmpProbeRequest request, CancellationToken token)
+        => Task.FromResult(new IcmpProbeReply(
+            IcmpEchoStatus.ProtocolForbidden,
+            request.Destination.ToString(),
+            0,
+            0,
+            0,
+            false,
+            false,
+            true,
+            "ICMP transport is not supported on this operating system."));
+}
+
+internal sealed class WindowsIcmpTransport : IIcmpTransport
+{
+    public static readonly WindowsIcmpTransport Instance = new();
+
+    private const byte IpFlagDf = 0x02;
+    private const uint IpSuccess = 0;
+    private const uint IpDestNetUnreachable = 11002;
+    private const uint IpDestHostUnreachable = 11003;
+    private const uint IpDestProtUnreachable = 11004;
+    private const uint IpDestPortUnreachable = 11005;
+    private const uint IpPacketTooBig = 11009;
+    private const uint IpReqTimedOut = 11010;
+    private const uint IpTtlExpiredTransit = 11013;
+    private const uint IpTtlExpiredReassem = 11014;
+    private const uint IpDestUnreachable = 11040;
+    private const uint IpDestNoRoute = 11041;
+    private const uint IpDestAddrUnreachable = 11043;
+
+    public async Task<IcmpProbeReply> SendAsync(IcmpProbeRequest request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var family = request.Destination.AddressFamily;
+        var source = EgressBind.ResolveSourceAddress(request.InterfaceIndex, request.SourceAddress, family);
+
+        var task = Task.Run(() => family == AddressFamily.InterNetworkV6
+            ? SendV6(request, source)
+            : SendV4(request, source), CancellationToken.None);
+
+        return await task.WaitAsync(token).ConfigureAwait(false);
+    }
+
+    private static IcmpProbeReply SendV4(IcmpProbeRequest request, IPAddress? source)
+    {
+        var handle = IcmpCreateFile();
+        if (handle == IntPtr.Zero || handle == new IntPtr(-1))
+        {
+            var err = Marshal.GetLastWin32Error();
+            var needsElev = err == 5;
+            return new IcmpProbeReply(
+                needsElev ? IcmpEchoStatus.ProtocolForbidden : IcmpEchoStatus.Failed,
+                request.Destination.ToString(),
+                0,
+                0,
+                0,
+                false,
+                false,
+                needsElev,
+                $"IcmpCreateFile failed (Win32 {err}).");
+        }
+
+        try
+        {
+            var dstBytes = request.Destination.GetAddressBytes();
+            var dstAddr = BitConverter.ToUInt32(dstBytes, 0);
+            uint srcAddr = 0;
+            if (source is not null)
+            {
+                var srcBytes = source.GetAddressBytes();
+                srcAddr = BitConverter.ToUInt32(srcBytes, 0);
+            }
+
+            var ipOpt = new IpOptionInformation
+            {
+                Ttl = (byte)Math.Clamp(request.Ttl, 1, 255),
+                Tos = 0,
+                Flags = request.DontFragment ? IpFlagDf : (byte)0,
+                OptionsSize = 0,
+                OptionsData = IntPtr.Zero
+            };
+
+            var headerSize = Marshal.SizeOf<IcmpEchoReplyNative>();
+            var replySize = (uint)(headerSize + Math.Max(request.Payload.Length, 64) + 64);
+            var replyBuffer = new byte[replySize];
+            var started = Stopwatch.StartNew();
+
+            var count = IcmpSendEcho2Ex(
+                handle,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                srcAddr,
+                dstAddr,
+                request.Payload,
+                (ushort)request.Payload.Length,
+                ref ipOpt,
+                replyBuffer,
+                replySize,
+                (uint)Math.Max(1, request.TimeoutMs));
+
+            started.Stop();
+            var elapsedMs = started.Elapsed.TotalMilliseconds;
+
+            if (count == 0)
+            {
+                var winErr = (uint)Marshal.GetLastWin32Error();
+                return MapWindowsError(winErr, request.Destination.ToString(), elapsedMs);
+            }
+
+            var native = MemoryMarshal.Read<IcmpEchoReplyNative>(replyBuffer);
+            var replyAddr = native.Address == 0
+                ? request.Destination.ToString()
+                : new IPAddress(native.Address).ToString();
+            var rttMs = native.RoundTripTime;
+            var rttDouble = rttMs > 0 ? rttMs : Math.Round(elapsedMs, 2);
+
+            return MapWindowsStatus(native.Status, replyAddr, rttMs, rttDouble, native.Options.Ttl);
+        }
+        finally
+        {
+            IcmpCloseHandle(handle);
+        }
+    }
+
+    private static IcmpProbeReply SendV6(IcmpProbeRequest request, IPAddress? source)
+    {
+        var handle = Icmp6CreateFile();
+        if (handle == IntPtr.Zero || handle == new IntPtr(-1))
+        {
+            var err = Marshal.GetLastWin32Error();
+            var needsElev = err == 5;
+            return new IcmpProbeReply(
+                needsElev ? IcmpEchoStatus.ProtocolForbidden : IcmpEchoStatus.Failed,
+                request.Destination.ToString(),
+                0,
+                0,
+                0,
+                false,
+                false,
+                needsElev,
+                $"Icmp6CreateFile failed (Win32 {err}).");
+        }
+
+        try
+        {
+            var srcSock = BuildSockAddrIn6(source ?? IPAddress.IPv6Any, request.InterfaceIndex > 0 ? (uint)request.InterfaceIndex : 0);
+            var dstSock = BuildSockAddrIn6(request.Destination, (uint)request.Destination.ScopeId);
+
+            var ipOpt = new IpOptionInformation
+            {
+                Ttl = (byte)Math.Clamp(request.Ttl, 1, 255),
+                Tos = 0,
+                Flags = request.DontFragment ? IpFlagDf : (byte)0,
+                OptionsSize = 0,
+                OptionsData = IntPtr.Zero
+            };
+
+            // ICMPV6_ECHO_REPLY is 36 bytes + payload + 8 bytes ICMP error overhead.
+            var replySize = (uint)(36 + Math.Max(request.Payload.Length, 64) + 64);
+            var replyBuffer = new byte[replySize];
+            var started = Stopwatch.StartNew();
+
+            var count = Icmp6SendEcho2(
+                handle,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                ref srcSock,
+                ref dstSock,
+                request.Payload,
+                (ushort)request.Payload.Length,
+                ref ipOpt,
+                replyBuffer,
+                replySize,
+                (uint)Math.Max(1, request.TimeoutMs));
+
+            started.Stop();
+            var elapsedMs = started.Elapsed.TotalMilliseconds;
+
+            if (count == 0)
+            {
+                var winErr = (uint)Marshal.GetLastWin32Error();
+                return MapWindowsError(winErr, request.Destination.ToString(), elapsedMs);
+            }
+
+            // IPV6_ADDRESS_EX (Pack=1): port(0..1), flowinfo(2..5), addr(6..21), scope_id(22..25), pad(26..27)
+            // Status at offset 28..31, RoundTripTime at offset 32..35.
+            var addrSpan = replyBuffer.AsSpan(6, 16);
+            var scopeId = BinaryPrimitives.ReadUInt32LittleEndian(replyBuffer.AsSpan(22, 4));
+            var status = BinaryPrimitives.ReadUInt32LittleEndian(replyBuffer.AsSpan(28, 4));
+            var rttMs = BinaryPrimitives.ReadUInt32LittleEndian(replyBuffer.AsSpan(32, 4));
+
+            var replyIp = new IPAddress(addrSpan, scopeId);
+            var replyAddr = replyIp.Equals(IPAddress.IPv6Any) ? request.Destination.ToString() : replyIp.ToString();
+            var rttDouble = rttMs > 0 ? rttMs : Math.Round(elapsedMs, 2);
+
+            return MapWindowsStatus(status, replyAddr, rttMs, rttDouble, 0);
+        }
+        finally
+        {
+            IcmpCloseHandle(handle);
+        }
+    }
+
+    private static IcmpProbeReply MapWindowsError(uint winErr, string dest, double elapsedMs)
+    {
+        if (winErr == 10040 || winErr == IpPacketTooBig)
+            return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, dest, (long)elapsedMs, Math.Round(elapsedMs, 2), 0, false, true, false, "PacketTooBig");
+        if (winErr == 5)
+            return new IcmpProbeReply(IcmpEchoStatus.ProtocolForbidden, dest, 0, 0, 0, false, false, true, "Access denied.");
+        return MapWindowsStatus(winErr, dest, (long)elapsedMs, Math.Round(elapsedMs, 2), 0);
+    }
+
+    internal static IcmpProbeReply MapWindowsStatus(uint status, string? addr, long rttMs, double rttDouble, int ttl)
+    {
+        return status switch
+        {
+            IpSuccess => new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null),
+            IpReqTimedOut => new IcmpProbeReply(IcmpEchoStatus.TimedOut, addr, rttMs, rttDouble, 0, false, false, false, "TimedOut"),
+            IpTtlExpiredTransit or IpTtlExpiredReassem => new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired"),
+            IpPacketTooBig => new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "PacketTooBig"),
+            IpDestNetUnreachable or IpDestHostUnreachable or IpDestProtUnreachable or IpDestPortUnreachable
+                or IpDestUnreachable or IpDestNoRoute or IpDestAddrUnreachable =>
+                new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable({status})"),
+            _ => new IcmpProbeReply(IcmpEchoStatus.Failed, addr, rttMs, rttDouble, ttl, false, false, false, $"Win32({status})")
+        };
+    }
+
+    private static SockAddrIn6 BuildSockAddrIn6(IPAddress address, uint scopeId)
+    {
+        var sock = new SockAddrIn6
+        {
+            Family = 23,
+            Port = 0,
+            FlowInfo = 0,
+            ScopeId = scopeId
+        };
+        var bytes = address.GetAddressBytes();
+        sock.Addr0 = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(0, 8));
+        sock.Addr1 = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(8, 8));
+        return sock;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IpOptionInformation
+    {
+        public byte Ttl;
+        public byte Tos;
+        public byte Flags;
+        public byte OptionsSize;
+        public IntPtr OptionsData;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct IcmpEchoReplyNative
+    {
+        public uint Address;
+        public uint Status;
+        public uint RoundTripTime;
+        public ushort DataSize;
+        public ushort Reserved;
+        public IntPtr Data;
+        public IpOptionInformation Options;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SockAddrIn6
+    {
+        public ushort Family;
+        public ushort Port;
+        public uint FlowInfo;
+        public ulong Addr0;
+        public ulong Addr1;
+        public uint ScopeId;
+    }
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern IntPtr IcmpCreateFile();
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern IntPtr Icmp6CreateFile();
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern bool IcmpCloseHandle(IntPtr icmpHandle);
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint IcmpSendEcho2Ex(
+        IntPtr icmpHandle,
+        IntPtr eventHandle,
+        IntPtr apcRoutine,
+        IntPtr apcContext,
+        uint sourceAddress,
+        uint destinationAddress,
+        byte[] requestData,
+        ushort requestSize,
+        ref IpOptionInformation requestOptions,
+        byte[] replyBuffer,
+        uint replySize,
+        uint timeout);
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint Icmp6SendEcho2(
+        IntPtr icmpHandle,
+        IntPtr eventHandle,
+        IntPtr apcRoutine,
+        IntPtr apcContext,
+        ref SockAddrIn6 sourceAddress,
+        ref SockAddrIn6 destinationAddress,
+        byte[] requestData,
+        ushort requestSize,
+        ref IpOptionInformation requestOptions,
+        byte[] replyBuffer,
+        uint replySize,
+        uint timeout);
+}
+
+internal sealed class LinuxIcmpTransport : IIcmpTransport
+{
+    public static readonly LinuxIcmpTransport Instance = new();
+
+    private const int IpRecverr = 11;
+    private const int Ipv6Recverr = 25;
+    private const int MsgErrQueue = 0x2000;
+    private const int MsgDontWait = 0x40;
+    private const int SolIp = 0;
+    private const int SolIpv6 = 41;
+    private const byte SoEeOriginLocal = 1;
+    private const byte SoEeOriginIcmp = 2;
+    private const byte SoEeOriginIcmp6 = 3;
+    private const uint LinuxEmsgsize = 90;
+
+    public async Task<IcmpProbeReply> SendAsync(IcmpProbeRequest request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var family = request.Destination.AddressFamily;
+        var icmp = family == AddressFamily.InterNetworkV6 ? ProtocolType.IcmpV6 : ProtocolType.Icmp;
+
+        Socket? socket = null;
+        var isDgram = false;
+        try
+        {
+            socket = OpenSocket(family, icmp, out isDgram, out var openError);
+            if (socket is null)
+            {
+                return new IcmpProbeReply(
+                    IcmpEchoStatus.ProtocolForbidden,
+                    request.Destination.ToString(),
+                    0,
+                    0,
+                    0,
+                    false,
+                    false,
+                    true,
+                    openError);
+            }
+
+            EnableErrorQueue(socket, family);
+            EgressBind.Apply(socket, request.InterfaceIndex, request.SourceAddress);
+            socket.Ttl = (short)Math.Clamp(request.Ttl, 1, 255);
+            EgressBind.ApplyDontFragment(socket, family, request.DontFragment);
+
+            var id = (ushort)((Environment.ProcessId ^ request.Sequence) & 0xFFFF);
+            var seq = (ushort)request.Sequence;
+            var packet = IcmpTransportFactory.BuildEchoPacket(family, id, seq, request.Payload);
+            var started = Stopwatch.StartNew();
+
+            try
+            {
+                await socket.SendToAsync(packet, SocketFlags.None, new IPEndPoint(request.Destination, 0), token).ConfigureAwait(false);
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.MessageSize)
+            {
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, true, false, "MessageTooLong");
+            }
+
+            var receive = new byte[Math.Max(packet.Length + 128, 256)];
+            var anyEp = new IPEndPoint(family == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
+            var deadline = started.ElapsedMilliseconds + request.TimeoutMs;
+
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                var remainingMs = (int)(deadline - started.ElapsedMilliseconds);
+                if (remainingMs <= 0)
+                    return new IcmpProbeReply(IcmpEchoStatus.TimedOut, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, false, false, "TimedOut");
+
+                // Check error queue first (ICMP time-exceeded, unreachable, packet-too-big).
+                if (TryReadErrorQueue(socket, family, started.Elapsed, out var errReply))
+                    return errReply;
+
+                var waitUs = Math.Min(remainingMs, 25) * 1000;
+                if (socket.Poll(waitUs, SelectMode.SelectError))
+                {
+                    if (TryReadErrorQueue(socket, family, started.Elapsed, out errReply))
+                        return errReply;
+                }
+
+                if (socket.Poll(0, SelectMode.SelectRead))
+                {
+                    EndPoint remoteEp = anyEp;
+                    int got;
+                    try
+                    {
+                        got = socket.ReceiveFrom(receive, 0, receive.Length, SocketFlags.None, ref remoteEp);
+                    }
+                    catch (SocketException ex) when (ex.SocketErrorCode == SocketError.MessageSize)
+                    {
+                        return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, true, false, "MessageTooLong");
+                    }
+                    catch (SocketException)
+                    {
+                        if (TryReadErrorQueue(socket, family, started.Elapsed, out errReply))
+                            return errReply;
+                        continue;
+                    }
+
+                    var remote = (remoteEp as IPEndPoint)?.Address;
+                    var parsed = ParseLinuxPacket(receive.AsSpan(0, got), family, isDgram, id, seq, started.Elapsed, remote);
+                    if (parsed is not null)
+                        return parsed;
+                }
+
+                await Task.Delay(1, token).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (SocketException ex) when (IcmpEchoEngine.IsForbidden(ex))
+        {
+            return new IcmpProbeReply(IcmpEchoStatus.ProtocolForbidden, request.Destination.ToString(), 0, 0, 0, false, false, true, ex.Message);
+        }
+        catch (SocketException ex)
+        {
+            return new IcmpProbeReply(IcmpEchoStatus.Failed, request.Destination.ToString(), 0, 0, 0, false, false, false, ex.Message);
+        }
+        finally
+        {
+            socket?.Dispose();
+        }
+    }
+
+    internal static Socket? OpenSocket(AddressFamily family, ProtocolType icmp, out bool isDgram, out string error)
+    {
+        try
+        {
+            isDgram = true;
+            error = string.Empty;
+            return new Socket(family, SocketType.Dgram, icmp);
+        }
+        catch (SocketException)
+        {
+            // Fall back to raw socket only when the process has the right to open one (R-05).
+        }
+
+        try
+        {
+            isDgram = false;
+            error = string.Empty;
+            return new Socket(family, SocketType.Raw, icmp);
+        }
+        catch (SocketException ex)
+        {
+            isDgram = false;
+            error = $"ICMP socket refused ({ex.SocketErrorCode}). Configure net.ipv4.ping_group_range or grant CAP_NET_RAW, or enable privileged mode.";
+            return null;
+        }
+    }
+
+    internal static void EnableErrorQueue(Socket socket, AddressFamily family)
+    {
+        try
+        {
+            if (family == AddressFamily.InterNetworkV6)
+                socket.SetSocketOption(SocketOptionLevel.IPv6, (SocketOptionName)Ipv6Recverr, 1);
+            else
+                socket.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)IpRecverr, 1);
+        }
+        catch (SocketException)
+        {
+        }
+    }
+
+    internal static bool TryReadErrorQueue(Socket socket, AddressFamily family, TimeSpan elapsed, out IcmpProbeReply reply)
+    {
+        reply = null!;
+        if (!OperatingSystem.IsLinux())
+            return false;
+
+        var fd = (int)socket.Handle;
+        var dataBuf = Marshal.AllocHGlobal(256);
+        var ctrlBuf = Marshal.AllocHGlobal(512);
+        var iovBuf = Marshal.AllocHGlobal(Marshal.SizeOf<Iovec>());
+        try
+        {
+            var iov = new Iovec { Base = dataBuf, Len = (nuint)256 };
+            Marshal.StructureToPtr(iov, iovBuf, false);
+
+            var msg = new MsgHdr
+            {
+                Name = IntPtr.Zero,
+                NameLen = 0,
+                Iov = iovBuf,
+                IovLen = 1,
+                Control = ctrlBuf,
+                ControlLen = 512,
+                Flags = 0
+            };
+
+            var n = LinuxRecvMsg(fd, ref msg, MsgErrQueue | MsgDontWait);
+            if (n < 0 || msg.ControlLen == 0)
+                return false;
+
+            var ctrlLen = (int)Math.Min(msg.ControlLen, 512);
+            var ctrlBytes = new byte[ctrlLen];
+            Marshal.Copy(ctrlBuf, ctrlBytes, 0, ctrlLen);
+
+            var parsed = ParseLinuxErrorQueue(ctrlBytes, family, elapsed);
+            if (parsed is null)
+                return false;
+
+            reply = parsed;
+            return true;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(iovBuf);
+            Marshal.FreeHGlobal(ctrlBuf);
+            Marshal.FreeHGlobal(dataBuf);
+        }
+    }
+
+    /// <summary>
+    /// Parses a Linux cmsg control buffer returned by recvmsg(..., MSG_ERRQUEUE).
+    /// Testable directly with recorded fixtures on every platform (U-04, U-22).
+    /// </summary>
+    internal static IcmpProbeReply? ParseLinuxErrorQueue(ReadOnlySpan<byte> control, AddressFamily family, TimeSpan elapsed)
+    {
+        var align = IntPtr.Size;
+        var headerSize = align + 8; // nuint cmsg_len + int cmsg_level + int cmsg_type
+        var offset = 0;
+
+        while (offset + headerSize <= control.Length)
+        {
+            var cmsgLen = align == 8
+                ? (int)BinaryPrimitives.ReadUInt64LittleEndian(control.Slice(offset, 8))
+                : (int)BinaryPrimitives.ReadUInt32LittleEndian(control.Slice(offset, 4));
+            if (cmsgLen < headerSize || offset + cmsgLen > control.Length)
+                break;
+
+            var level = BinaryPrimitives.ReadInt32LittleEndian(control.Slice(offset + align, 4));
+            var type = BinaryPrimitives.ReadInt32LittleEndian(control.Slice(offset + align + 4, 4));
+
+            if ((level == SolIp && type == IpRecverr) || (level == SolIpv6 && type == Ipv6Recverr))
+            {
+                var data = control.Slice(offset + headerSize, cmsgLen - headerSize);
+                return ParseSockExtendedErr(data, family, elapsed);
+            }
+
+            var step = (cmsgLen + align - 1) & ~(align - 1);
+            if (step <= 0)
+                break;
+            offset += step;
+        }
+
+        return null;
+    }
+
+    internal static IcmpProbeReply? ParseSockExtendedErr(ReadOnlySpan<byte> data, AddressFamily family, TimeSpan elapsed)
+    {
+        // struct sock_extended_err (16 bytes):
+        // 0..3: ee_errno (uint)
+        // 4: ee_origin (byte)
+        // 5: ee_type (byte)
+        // 6: ee_code (byte)
+        // 7: ee_pad (byte)
+        // 8..11: ee_info (uint)
+        // 12..15: ee_data (uint)
+        // 16..: sockaddr_in or sockaddr_in6
+        if (data.Length < 16)
+            return null;
+
+        var eeErrno = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(0, 4));
+        var eeOrigin = data[4];
+        var eeType = data[5];
+        var eeCode = data[6];
+        var eeInfo = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(8, 4));
+
+        string? offender = null;
+        if (eeOrigin == SoEeOriginIcmp && data.Length >= 24)
+            offender = new IPAddress(data.Slice(20, 4)).ToString();
+        else if (eeOrigin == SoEeOriginIcmp6 && data.Length >= 40)
+            offender = new IPAddress(data.Slice(24, 16)).ToString();
+
+        var rttMs = (long)elapsed.TotalMilliseconds;
+        var rttDouble = Math.Round(elapsed.TotalMilliseconds, 2);
+
+        if (eeOrigin == SoEeOriginLocal && eeErrno == LinuxEmsgsize)
+            return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, true, false, $"MessageTooLong(mtu={eeInfo})");
+
+        if (eeOrigin == SoEeOriginIcmp)
+        {
+            if (eeType == 11)
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, offender, rttMs, rttDouble, 0, false, false, false, "TtlExpired");
+            if (eeType == 3 && eeCode == 4)
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, true, false, $"FragmentationNeeded(mtu={eeInfo})");
+            if (eeType == 3)
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, false, false, $"Unreachable(code={eeCode})");
+        }
+
+        if (eeOrigin == SoEeOriginIcmp6)
+        {
+            if (eeType == 3)
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, offender, rttMs, rttDouble, 0, false, false, false, "TtlExpired");
+            if (eeType == 2)
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, true, false, $"PacketTooBig(mtu={eeInfo})");
+            if (eeType == 1)
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, false, false, $"Unreachable(code={eeCode})");
+        }
+
+        return null;
+    }
+
+    internal static IcmpProbeReply? ParseLinuxPacket(
+        ReadOnlySpan<byte> raw,
+        AddressFamily family,
+        bool isDgram,
+        ushort expectedId,
+        ushort expectedSeq,
+        TimeSpan elapsed,
+        IPAddress? remote)
+    {
+        var ttl = 0;
+        var icmp = raw;
+        if (!isDgram && family == AddressFamily.InterNetwork && raw.Length >= 20 && (raw[0] >> 4) == 4)
+        {
+            var ihl = (raw[0] & 0x0F) * 4;
+            if (ihl < 20 || raw.Length < ihl + 8)
+                return null;
+            ttl = raw[8];
+            icmp = raw[ihl..];
+        }
+
+        if (icmp.Length < 8)
+            return null;
+
+        var type = icmp[0];
+        var code = icmp[1];
+        var id = BinaryPrimitives.ReadUInt16BigEndian(icmp.Slice(4, 2));
+        var seq = BinaryPrimitives.ReadUInt16BigEndian(icmp.Slice(6, 2));
+        var addr = remote?.ToString();
+        var rttMs = (long)elapsed.TotalMilliseconds;
+        var rttDouble = Math.Round(elapsed.TotalMilliseconds, 2);
+
+        if (family == AddressFamily.InterNetwork)
+        {
+            if (type == 0)
+            {
+                // On Linux DGRAM ICMP sockets, the kernel rewrites the ICMP identifier; match by sequence (R-05).
+                if (seq != expectedSeq)
+                    return null;
+                if (!isDgram && id != expectedId)
+                    return null;
+                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null);
+            }
+
+            if (type == 11)
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired");
+            if (type == 3 && code == 4)
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "FragmentationNeeded");
+            if (type == 3)
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable(code={code})");
+        }
+        else
+        {
+            if (type == 129)
+            {
+                if (seq != expectedSeq)
+                    return null;
+                if (!isDgram && id != expectedId)
+                    return null;
+                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null);
+            }
+
+            if (type == 3)
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired");
+            if (type == 2)
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "PacketTooBig");
+            if (type == 1)
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable(code={code})");
+        }
+
+        return null;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Iovec
+    {
+        public IntPtr Base;
+        public nuint Len;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MsgHdr
+    {
+        public IntPtr Name;
+        public uint NameLen;
+        public IntPtr Iov;
+        public nuint IovLen;
+        public IntPtr Control;
+        public nuint ControlLen;
+        public int Flags;
+    }
+
+    [DllImport("libc", EntryPoint = "recvmsg", SetLastError = true)]
+    private static extern nint LinuxRecvMsg(int sockfd, ref MsgHdr msg, int flags);
+}
+
+internal sealed class MacIcmpTransport : IIcmpTransport
+{
+    public static readonly MacIcmpTransport Instance = new();
+
+    public async Task<IcmpProbeReply> SendAsync(IcmpProbeRequest request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var family = request.Destination.AddressFamily;
+        var icmp = family == AddressFamily.InterNetworkV6 ? ProtocolType.IcmpV6 : ProtocolType.Icmp;
+
+        Socket? socket = null;
+        try
+        {
+            try
+            {
+                socket = new Socket(family, SocketType.Dgram, icmp);
+            }
+            catch (SocketException ex)
+            {
+                return new IcmpProbeReply(
+                    IcmpEchoStatus.ProtocolForbidden,
+                    request.Destination.ToString(),
+                    0,
+                    0,
+                    0,
+                    false,
+                    false,
+                    true,
+                    $"macOS ICMP datagram socket refused ({ex.SocketErrorCode}). Enable privileged mode.");
+            }
+
+            EgressBind.Apply(socket, request.InterfaceIndex, request.SourceAddress);
+            socket.Ttl = (short)Math.Clamp(request.Ttl, 1, 255);
+            EgressBind.ApplyDontFragment(socket, family, request.DontFragment);
+
+            var id = (ushort)((Environment.ProcessId ^ request.Sequence) & 0xFFFF);
+            var seq = (ushort)request.Sequence;
+            var packet = IcmpTransportFactory.BuildEchoPacket(family, id, seq, request.Payload);
+            var started = Stopwatch.StartNew();
+
+            try
+            {
+                await socket.SendToAsync(packet, SocketFlags.None, new IPEndPoint(request.Destination, 0), token).ConfigureAwait(false);
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.MessageSize)
+            {
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, true, false, "MessageTooLong");
+            }
+
+            var receive = new byte[Math.Max(packet.Length + 128, 256)];
+            var anyEp = new IPEndPoint(family == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
+            using var timed = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timed.CancelAfter(request.TimeoutMs);
+
+            while (true)
+            {
+                SocketReceiveFromResult got;
+                try
+                {
+                    got = await socket.ReceiveFromAsync(receive, SocketFlags.None, anyEp, timed.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    return new IcmpProbeReply(IcmpEchoStatus.TimedOut, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, false, false, "TimedOut");
+                }
+
+                var remote = (got.RemoteEndPoint as IPEndPoint)?.Address;
+                var parsed = ParseMacReply(receive.AsSpan(0, got.ReceivedBytes), family, id, seq, started.Elapsed, remote);
+                if (parsed is not null)
+                    return parsed;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (SocketException ex) when (IcmpEchoEngine.IsForbidden(ex))
+        {
+            return new IcmpProbeReply(IcmpEchoStatus.ProtocolForbidden, request.Destination.ToString(), 0, 0, 0, false, false, true, ex.Message);
+        }
+        catch (SocketException ex)
+        {
+            return new IcmpProbeReply(IcmpEchoStatus.Failed, request.Destination.ToString(), 0, 0, 0, false, false, false, ex.Message);
+        }
+        finally
+        {
+            socket?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Parses a macOS ICMP datagram packet (including Time Exceeded and Unreachable).
+    /// Testable directly with recorded fixtures on every platform (U-05, U-22).
+    /// </summary>
+    internal static IcmpProbeReply? ParseMacReply(
+        ReadOnlySpan<byte> raw,
+        AddressFamily family,
+        ushort expectedId,
+        ushort expectedSeq,
+        TimeSpan elapsed,
+        IPAddress? remote)
+    {
+        var ttl = 0;
+        var icmp = raw;
+        if (family == AddressFamily.InterNetwork && raw.Length >= 20 && (raw[0] >> 4) == 4)
+        {
+            var ihl = (raw[0] & 0x0F) * 4;
+            if (ihl < 20 || raw.Length < ihl + 8)
+                return null;
+            ttl = raw[8];
+            icmp = raw[ihl..];
+        }
+
+        if (icmp.Length < 8)
+            return null;
+
+        var type = icmp[0];
+        var code = icmp[1];
+        var id = BinaryPrimitives.ReadUInt16BigEndian(icmp.Slice(4, 2));
+        var seq = BinaryPrimitives.ReadUInt16BigEndian(icmp.Slice(6, 2));
+        var addr = remote?.ToString();
+        var rttMs = (long)elapsed.TotalMilliseconds;
+        var rttDouble = Math.Round(elapsed.TotalMilliseconds, 2);
+
+        if (family == AddressFamily.InterNetwork)
+        {
+            if (type == 0)
+            {
+                if (id != expectedId || seq != expectedSeq)
+                    return null;
+                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null);
+            }
+
+            if (type == 11)
+            {
+                if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
+                    return null;
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired");
+            }
+
+            if (type == 3)
+            {
+                if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
+                    return null;
+                var tooBig = code == 4;
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, tooBig, false, tooBig ? "FragmentationNeeded" : $"Unreachable(code={code})");
+            }
+        }
+        else
+        {
+            if (type == 129)
+            {
+                if (id != expectedId || seq != expectedSeq)
+                    return null;
+                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null);
+            }
+
+            if (type == 3)
+            {
+                if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
+                    return null;
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired");
+            }
+
+            if (type == 2)
+            {
+                if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
+                    return null;
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "PacketTooBig");
+            }
+
+            if (type == 1)
+            {
+                if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
+                    return null;
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable(code={code})");
+            }
+        }
+
+        return null;
+    }
+
+    private static bool MatchesEmbeddedEcho(ReadOnlySpan<byte> inner, AddressFamily family, ushort expectedId, ushort expectedSeq)
+    {
+        if (inner.Length == 0)
+            return true;
+
+        int headerLen;
+        if (family == AddressFamily.InterNetwork)
+        {
+            if (inner.Length < 28 || (inner[0] >> 4) != 4)
+                return true;
+            headerLen = (inner[0] & 0x0F) * 4;
+        }
+        else
+        {
+            if (inner.Length < 48 || (inner[0] >> 4) != 6)
+                return true;
+            headerLen = 40;
+        }
+
+        if (inner.Length < headerLen + 8)
+            return true;
+
+        var innerIcmp = inner[headerLen..];
+        var innerId = BinaryPrimitives.ReadUInt16BigEndian(innerIcmp.Slice(4, 2));
+        var innerSeq = BinaryPrimitives.ReadUInt16BigEndian(innerIcmp.Slice(6, 2));
+        return innerId == expectedId && innerSeq == expectedSeq;
+    }
+}

@@ -1,161 +1,160 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
+using System.Threading.Channels;
 using Vestigium.Helpers;
 
 namespace Vestigium.Helpers.Network;
 
 internal static class IcmpTraceEngine
 {
+    private const int UdpBasePort = 33434;
+
     public static NetworkJob<IcmpTraceResult> Create(string target, IcmpTraceOptions? options)
     {
         var host = HelperGuard.NotBlank(target, nameof(target)).Trim();
-        var o = options ?? new IcmpTraceOptions();
+        var o = (options ?? new IcmpTraceOptions()).Clone();
         Guard(o);
+        TraceResolve.Guard(o.Family);
         TraceResolve.GuardLiteral(host, o.Family);
         var jobId = "trace-" + HelperLog.NewId();
         return new NetworkJob<IcmpTraceResult>(jobId, "icmpTrace", (token, progress) => RunAsync(jobId, host, o, token, progress));
     }
 
+    public static async IAsyncEnumerable<IcmpTraceHop> StreamAsync(
+        string target,
+        IcmpTraceOptions? options,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var channel = Channel.CreateUnbounded<IcmpTraceHop>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = false
+        });
+
+        var copy = (options ?? new IcmpTraceOptions()).Clone();
+        var userCallback = copy.OnHop;
+        copy.OnHop = hop =>
+        {
+            userCallback?.Invoke(hop);
+            channel.Writer.TryWrite(hop);
+        };
+
+        var job = Create(target, copy);
+        var runTask = Task.Run(async () =>
+        {
+            try
+            {
+                await job.RunAsync(cancellationToken).ConfigureAwait(false);
+                channel.Writer.TryComplete();
+            }
+            catch (Exception ex)
+            {
+                channel.Writer.TryComplete(ex);
+            }
+        }, CancellationToken.None);
+
+        await foreach (var hop in channel.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
+            yield return hop;
+
+        await runTask.ConfigureAwait(false);
+    }
+
     private static void Guard(IcmpTraceOptions o)
     {
-        if (o.MaxHops is < 1 or > 64)
-        {
-            HelperLog.Reject(HelperLog.AppIds.Network, HelperLog.Subcategories.Icmp, nameof(Guard), $"MaxHops={o.MaxHops}");
-            throw new ArgumentOutOfRangeException(nameof(o.MaxHops), "MaxHops must be between 1 and 64.");
-        }
-
+        EgressBind.Validate(o.InterfaceIndex, o.SourceAddress);
+        if (o.MaxHops is < 1 or > 255)
+            throw new ArgumentOutOfRangeException(nameof(o.MaxHops), "MaxHops must be between 1 and 255.");
         if (o.ProbesPerHop is < 1 or > 30)
-        {
-            HelperLog.Reject(HelperLog.AppIds.Network, HelperLog.Subcategories.Icmp, nameof(Guard), $"ProbesPerHop={o.ProbesPerHop}");
             throw new ArgumentOutOfRangeException(nameof(o.ProbesPerHop), "ProbesPerHop must be between 1 and 30.");
-        }
-
+        if (o.ParallelHops is < 1 or > 30)
+            throw new ArgumentOutOfRangeException(nameof(o.ParallelHops), "ParallelHops must be between 1 and 30.");
         var timeoutMs = o.Timeout.TotalMilliseconds;
         if (timeoutMs is < IcmpEchoOptions.MinTimeoutMs or > IcmpEchoOptions.MaxTimeoutMs)
-        {
-            HelperLog.Reject(HelperLog.AppIds.Network, HelperLog.Subcategories.Icmp, nameof(Guard), $"TimeoutMs={timeoutMs:0}");
             throw new ArgumentOutOfRangeException(nameof(o.Timeout), "Timeout must be between 10 ms and 60 s.");
-        }
-
+        if (o.BufferSize is < IcmpEchoOptions.MinBufferSize or > IcmpEchoOptions.MaxBufferSize)
+            throw new ArgumentOutOfRangeException(nameof(o.BufferSize), "BufferSize must be between 1 and 65500.");
         if (o.TcpPort is < 1 or > 65535)
-        {
-            HelperLog.Reject(HelperLog.AppIds.Network, HelperLog.Subcategories.Icmp, nameof(Guard), $"TcpPort={o.TcpPort}");
-            throw new ArgumentOutOfRangeException(nameof(o.TcpPort), "TcpPort must be 1–65535.");
-        }
-
-        TraceResolve.Guard(o.Family);
+            throw new ArgumentOutOfRangeException(nameof(o.TcpPort), "TcpPort must be between 1 and 65535.");
     }
 
-    private static async Task<ProbeProtocol> DecideAsync(
-        string target,
-        byte[] buffer,
-        int timeoutMs,
-        IcmpTraceOptions options,
-        CancellationToken token)
-    {
-        using var ping = new Ping();
-        var icmp = await IcmpProbeAsync(ping, target, buffer, timeoutMs, options.MaxHops, 1, token).ConfigureAwait(false);
-        if (icmp.Status != IcmpEchoStatus.ProtocolForbidden)
-            return ProbeProtocol.Icmp;
-
-        var udp = await UdpProbeAsync(target, timeoutMs, options.MaxHops, 1, token, options.Family, options.InterfaceIndex, options.SourceAddress)
-            .ConfigureAwait(false);
-        if (!IsSilent(udp))
-            return ProbeProtocol.Udp;
-
-        var tcp = await TcpProbeAsync(target, timeoutMs, options.MaxHops, 1, token, options.Family, 443, options.InterfaceIndex, options.SourceAddress)
-            .ConfigureAwait(false);
-        if (IsSilent(tcp))
-            tcp = await TcpProbeAsync(target, timeoutMs, options.MaxHops, 1, token, options.Family, options.TcpPort, options.InterfaceIndex, options.SourceAddress)
-                .ConfigureAwait(false);
-        return IsSilent(tcp) ? ProbeProtocol.Icmp : ProbeProtocol.Tcp;
-    }
-
-    private static async Task<IReadOnlyList<IcmpTraceHop>> FillSilentAsync(
-        IReadOnlyList<IcmpTraceHop> hops,
-        string target,
-        byte[] buffer,
-        int timeoutMs,
-        ProbeProtocol locked,
-        IcmpTraceOptions options,
-        CancellationToken token)
-    {
-        var next = locked == ProbeProtocol.Icmp ? ProbeProtocol.Udp : ProbeProtocol.Tcp;
-        var filled = new List<IcmpTraceHop>(hops.Count);
-        foreach (var hop in hops)
-        {
-            if (!string.IsNullOrWhiteSpace(hop.Address) || token.IsCancellationRequested)
-            {
-                filled.Add(hop);
-                continue;
-            }
-
-            var probe = next == ProbeProtocol.Udp
-                ? await UdpProbeAsync(target, timeoutMs, hop.Ttl, 1, token, options.Family, options.InterfaceIndex, options.SourceAddress).ConfigureAwait(false)
-                : await TcpProbeAsync(target, timeoutMs, hop.Ttl, 1, token, options.Family, options.TcpPort, options.InterfaceIndex, options.SourceAddress).ConfigureAwait(false);
-            if (IsSilent(probe) || string.IsNullOrWhiteSpace(probe.Address))
-            {
-                filled.Add(hop);
-                continue;
-            }
-
-            filled.Add(hop with { Address = probe.Address, Name = next.ToString().ToLowerInvariant(), Probes = [probe] });
-        }
-
-        return filled;
-    }
-
-    internal static bool IsSilent(IcmpTraceProbe row)
-        => row.Address is null && row.Status is IcmpEchoStatus.TimedOut or IcmpEchoStatus.Failed;
-
-    private static async Task<IcmpTraceResult> RunAsync(
+    internal static async Task<IcmpTraceResult> RunAsync(
         string jobId,
         string target,
         IcmpTraceOptions options,
         CancellationToken token,
         IProgress<NetworkProgress>? progress)
     {
-        NetworkLog.Pending(
-            HelperLog.Subcategories.Icmp,
-            $"trace job={jobId} target={target} maxHops={options.MaxHops} probes={options.ProbesPerHop}");
+        NetworkLog.Pending(HelperLog.Subcategories.Icmp, $"trace job={jobId} target={target} maxHops={options.MaxHops}");
+        IPAddress resolved;
+        try
+        {
+            resolved = await IcmpTransportFactory.ResolveTargetAsync(target, options.Family, options.SourceAddress, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            return new IcmpTraceResult(jobId, target, null, NetworkJobStatus.Failed, false, options.Protocol ?? ProbeProtocol.Icmp, 0, []);
+        }
+
+        var resolvedText = resolved.ToString();
+        var buffer = new byte[options.BufferSize];
+        Array.Fill(buffer, (byte)'v');
+        var timeoutMs = (int)options.Timeout.TotalMilliseconds;
+
+        var protocol = options.Protocol ?? (options.PreferUdp ? ProbeProtocol.Udp : ProbeProtocol.Icmp);
+        var needsElevation = false;
+        var elevationSuggested = false;
+
+        // Default trace on Linux falls back to UDP when ICMP is refused without elevation (R-80),
+        // or routes to the elevation provider when enabled (R-78).
+        if (options.Protocol is null && !options.PreferUdp && OperatingSystem.IsLinux())
+        {
+            var probeCheck = await IcmpTransportFactory.Current.SendAsync(
+                new IcmpProbeRequest(resolved, buffer, Math.Min(timeoutMs, 1000), 1, false, options.InterfaceIndex, options.SourceAddress, 1),
+                token).ConfigureAwait(false);
+            if (probeCheck.Status == IcmpEchoStatus.ProtocolForbidden)
+            {
+                var route = NetworkElevation.Route(NetworkOperation.Trace, supportedInProcess: true);
+                if (route == ElevationRoute.UseProvider)
+                {
+                    var elevReq = new TraceElevationRequest(
+                        target, options.MaxHops, options.ProbesPerHop, options.ParallelHops,
+                        timeoutMs, options.BufferSize, options.PreferUdp, ProbeProtocol.Icmp,
+                        options.TcpPort, options.InterfaceIndex, options.SourceAddress,
+                        options.Family, options.ResolveNames, options.AllProbes);
+                    return await NetworkElevation.Current!.ExecuteAsync<TraceElevationRequest, IcmpTraceResult>(
+                        NetworkOperation.Trace, elevReq, obj => { if (obj is IcmpTraceHop h) options.OnHop?.Invoke(h); }, token).ConfigureAwait(false);
+                }
+                protocol = ProbeProtocol.Udp;
+                elevationSuggested = true;
+            }
+        }
 
         var hops = new List<IcmpTraceHop>();
-        var protocol = options.Protocol ?? (options.PreferUdp ? ProbeProtocol.Udp : ProbeProtocol.Icmp);
+        var pendingEmit = new Dictionary<int, IcmpTraceHop>();
+        var nextEmitTtl = 1;
         var reached = false;
-        var resolved = IPAddress.TryParse(target, out var parsed) ? parsed.ToString() : null;
-        var probeTarget = target;
-        if (options.Family is RouteFamily.Pv4 or RouteFamily.Pv6)
-        {
-            probeTarget = await TraceResolve.ResolveAsync(target, options.Family, token).ConfigureAwait(false);
-            resolved = IPAddress.TryParse(probeTarget, out _) ? probeTarget : resolved;
-        }
-        var timeoutMs = Math.Clamp((int)options.Timeout.TotalMilliseconds, IcmpEchoOptions.MinTimeoutMs, IcmpEchoOptions.MaxTimeoutMs);
-        var buffer = new byte[Math.Clamp(options.BufferSize, 0, IcmpEchoOptions.MaxBufferSize)];
-        var hybrid = options.Protocol is null && !options.PreferUdp;
-        if (hybrid)
-        {
-            protocol = await DecideAsync(probeTarget, buffer, timeoutMs, options, token).ConfigureAwait(false);
-            options.Protocol = protocol;
-        }
+        var status = NetworkJobStatus.Success;
+        var reachedTtl = int.MaxValue;
 
         try
         {
-            using var ping = new Ping();
-            var width = Math.Clamp(options.ParallelHops < 1 ? 1 : options.ParallelHops, 1, options.MaxHops);
+            var width = Math.Clamp(options.ParallelHops, 1, options.MaxHops);
             var next = 1;
             var inflight = new List<Task<IcmpTraceHop>>();
             using var fan = CancellationTokenSource.CreateLinkedTokenSource(token);
+
             while ((next <= options.MaxHops || inflight.Count > 0) && !fan.IsCancellationRequested)
             {
                 while (!reached && inflight.Count < width && next <= options.MaxHops && !fan.IsCancellationRequested)
                 {
                     var ttl = next++;
-                    inflight.Add(ProbeHopAsync(
-                        jobId, probeTarget, buffer, timeoutMs, ttl, options, () => protocol, p => protocol = p, fan.Token));
+                    inflight.Add(ProbeHopAsync(resolved, buffer, timeoutMs, ttl, options, protocol, fan.Token));
                 }
 
-                if (inflight.Count == 0 || fan.IsCancellationRequested)
+                if (inflight.Count == 0)
                     break;
 
                 var done = await Task.WhenAny(inflight).ConfigureAwait(false);
@@ -170,274 +169,368 @@ internal static class IcmpTraceEngine
                     continue;
                 }
 
-                if (hop.Probes.Any(p => p.Status == IcmpEchoStatus.Success))
+                if (hop.Probes.Any(p => p.Status == IcmpEchoStatus.ProtocolForbidden))
+                    needsElevation = true;
+
+                if (hop.Probes.Any(p => p.Status == IcmpEchoStatus.Success || string.Equals(p.Address, resolvedText, StringComparison.OrdinalIgnoreCase)))
                 {
-                    reached = true;
-                    if (hops.Any(h => h.Ttl < hop.Ttl && h.Probes.Any(p => p.Status == IcmpEchoStatus.Success)))
+                    if (hop.Ttl < reachedTtl)
+                    {
+                        reached = true;
+                        reachedTtl = hop.Ttl;
+                        hops.RemoveAll(h => h.Ttl > reachedTtl);
+                    }
+                    else if (hop.Ttl > reachedTtl)
+                    {
                         continue;
-                    hops.RemoveAll(h => h.Ttl > hop.Ttl);
+                    }
+                }
+                else if (hop.Ttl > reachedTtl)
+                {
+                    continue;
                 }
 
                 hops.Add(hop);
+                pendingEmit[hop.Ttl] = hop;
 
-                progress?.Report(new NetworkProgress
+                // Release hops to OnHop in strict TTL order (R-22).
+                while (pendingEmit.Remove(nextEmitTtl, out var ready))
                 {
-                    JobId = jobId,
-                    Phase = "Trace",
-                    Sent = hops.Count,
-                    Received = hops.Count(h => h.Address is not null),
-                    Sequence = hop.Ttl,
-                    LastStatus = hop.Address is null
-                        ? "*"
-                        : hop.Address + "|" + string.Join(",", hop.Probes.Select(p => p.RoundtripTimeMs.ToString())),
-                    LastRoundtripMs = hop.Probes.FirstOrDefault(p => p.Address is not null)?.RoundtripTimeMs
-                });
+                    if (ready.Ttl <= reachedTtl)
+                    {
+                        options.OnHop?.Invoke(ready);
+                        progress?.Report(new NetworkProgress
+                        {
+                            JobId = jobId,
+                            Phase = "Trace",
+                            Sequence = ready.Ttl,
+                            Sent = ready.Ttl,
+                            Received = ready.Address is not null ? 1 : 0,
+                            LastStatus = ready.Probes.FirstOrDefault()?.Status.ToString(),
+                            LastRoundtripMs = ready.Probes.FirstOrDefault()?.RoundtripTimeMs
+                        });
+                    }
+                    nextEmitTtl++;
+                }
+
+                if (reached && nextEmitTtl > reachedTtl)
+                    await fan.CancelAsync().ConfigureAwait(false);
             }
-
-            hops.Sort((a, b) => a.Ttl.CompareTo(b.Ttl));
         }
         catch (OperationCanceledException)
         {
+            status = NetworkJobStatus.Cancelled;
         }
 
-        IReadOnlyList<IcmpTraceHop> named = hops;
-        try
+        hops.Sort((a, b) => a.Ttl.CompareTo(b.Ttl));
+
+        // Flush any remaining ordered hops that weren't emitted yet.
+        while (pendingEmit.Remove(nextEmitTtl, out var rem))
         {
-            if (!token.IsCancellationRequested)
-                named = await HopPtr.FillTraceAsync(hops, token).ConfigureAwait(false);
-            if (hybrid && options.SecondPass && !token.IsCancellationRequested)
-                named = await FillSilentAsync(named, probeTarget, buffer, timeoutMs, protocol, options, token).ConfigureAwait(false);
+            if (rem.Ttl <= reachedTtl)
+                options.OnHop?.Invoke(rem);
+            nextEmitTtl++;
         }
-        catch (OperationCanceledException)
+
+        var result = new IcmpTraceResult(
+            jobId,
+            target,
+            resolvedText,
+            status,
+            reached,
+            protocol,
+            hops.Count,
+            hops)
         {
-        }
+            NeedsElevation = needsElevation,
+            ElevationSuggested = elevationSuggested
+        };
 
-        var status = DecideStatus(token.IsCancellationRequested, reached, named);
-        var line = $"{status} trace job={jobId} target={target} hops={named.Count} reached={reached} protocol={protocol}";
-        var forbidden = named.SelectMany(h => h.Probes).Any(p => p.Status == IcmpEchoStatus.ProtocolForbidden)
-            && named.All(h => h.Address is null);
-        if (forbidden)
-            NetworkLog.IcmpForbidden(line);
-        else
-            IcmpEchoEngine.LogFinished(status, line);
-
-        return new IcmpTraceResult(jobId, target, resolved, status, reached, protocol, named.Count, named);
-    }
-
-    internal static NetworkJobStatus DecideStatus(bool cancelled, bool reached, IReadOnlyList<IcmpTraceHop> hops)
-    {
-        if (cancelled)
-            return NetworkJobStatus.Cancelled;
-        if (reached)
-            return NetworkJobStatus.Success;
-        var probes = hops.SelectMany(h => h.Probes);
-        if (probes.Any(p => p.Status == IcmpEchoStatus.ProtocolForbidden) && hops.All(h => h.Address is null))
-            return NetworkJobStatus.Failed;
-        return NetworkJobStatus.TimedOut;
+        IcmpEchoEngine.LogFinished(status, $"trace job={jobId} target={target} resolved={resolvedText} hops={hops.Count} reached={reached} proto={protocol}");
+        return result;
     }
 
     private static async Task<IcmpTraceHop> ProbeHopAsync(
-        string jobId,
-        string target,
+        IPAddress target,
         byte[] buffer,
         int timeoutMs,
         int ttl,
         IcmpTraceOptions options,
-        Func<ProbeProtocol> protocol,
-        Action<ProbeProtocol> setProtocol,
+        ProbeProtocol protocol,
         CancellationToken token)
     {
-        var probes = new List<IcmpTraceProbe>(Math.Max(1, options.ProbesPerHop));
+        var probes = new List<IcmpTraceProbe>(options.ProbesPerHop);
         string? hopAddress = null;
-        using var ping = new Ping();
-        for (var probe = 1; probe <= Math.Max(1, options.ProbesPerHop) && !token.IsCancellationRequested; probe++)
+
+        for (var p = 1; p <= options.ProbesPerHop; p++)
         {
-            var row = await ProbeOnceAsync(ping, jobId, target, buffer, timeoutMs, ttl, probe, options, protocol, setProtocol, token)
-                .ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            IcmpTraceProbe row = protocol switch
+            {
+                ProbeProtocol.Udp => await UdpProbeCoreAsync(target, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
+                ProbeProtocol.Tcp => await TcpProbeCoreAsync(target, options.TcpPort, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
+                _ => await IcmpProbeCoreAsync(target, buffer, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false)
+            };
+
             probes.Add(row);
-            hopAddress ??= row.Address;
-            if (row.Address is null && row.Status is IcmpEchoStatus.TimedOut or IcmpEchoStatus.Failed)
+            if (hopAddress is null && !string.IsNullOrWhiteSpace(row.Address) && row.Status != IcmpEchoStatus.TimedOut)
+                hopAddress = row.Address;
+
+            if (row.Status == IcmpEchoStatus.ProtocolForbidden)
+                break;
+            if (!options.AllProbes && row.Status == IcmpEchoStatus.TimedOut && p >= 2 && hopAddress is null)
                 break;
         }
 
-        return new IcmpTraceHop(ttl, hopAddress, probes);
+        string? name = null;
+        if (options.ResolveNames && hopAddress is not null)
+            name = await ResolveHopNameAsync(hopAddress, token).ConfigureAwait(false);
+
+        return new IcmpTraceHop(ttl, hopAddress, probes, name);
     }
 
-    private static async Task<IcmpTraceProbe> ProbeOnceAsync(
-        Ping ping,
-        string jobId,
-        string target,
-        byte[] buffer,
-        int timeoutMs,
-        int ttl,
-        int probe,
-        IcmpTraceOptions options,
-        Func<ProbeProtocol> protocol,
-        Action<ProbeProtocol> setProtocol,
-        CancellationToken token)
-    {
-        IcmpTraceProbe row;
-        var current = protocol();
-        if (current == ProbeProtocol.Icmp && !options.PreferUdp)
-        {
-            row = await IcmpProbeAsync(ping, target, buffer, timeoutMs, ttl, probe, token).ConfigureAwait(false);
-            if (options.Protocol is null && row.Status == IcmpEchoStatus.ProtocolForbidden)
-            {
-                setProtocol(ProbeProtocol.Udp);
-                NetworkLog.Warning(HelperLog.Subcategories.Icmp, $"trace job={jobId} ICMP forbidden; UDP fallback");
-                row = await UdpProbeAsync(target, timeoutMs, ttl, probe, token, options.Family, options.InterfaceIndex, options.SourceAddress)
-                    .ConfigureAwait(false);
-            }
-        }
-        else if (current != ProbeProtocol.Tcp)
-        {
-            row = await UdpProbeAsync(target, timeoutMs, ttl, probe, token, options.Family, options.InterfaceIndex, options.SourceAddress)
-                .ConfigureAwait(false);
-        }
-        else
-        {
-            row = await TcpProbeAsync(
-                target, timeoutMs, ttl, probe, token, options.Family, options.TcpPort, options.InterfaceIndex, options.SourceAddress)
-                .ConfigureAwait(false);
-        }
-
-        if (options.Protocol is null && !options.PreferUdp && protocol() != ProbeProtocol.Tcp && IsSilent(row))
-        {
-            setProtocol(ProbeProtocol.Tcp);
-            NetworkLog.Warning(HelperLog.Subcategories.Icmp, $"trace job={jobId} silent; later hops use TCP port={options.TcpPort}");
-        }
-
-        return row;
-    }
-
-    internal static async Task<IcmpTraceProbe> IcmpProbeAsync(
-        Ping ping,
-        string target,
-        byte[] buffer,
-        int timeoutMs,
-        int ttl,
-        int probe,
-        CancellationToken token)
+    private static async Task<string?> ResolveHopNameAsync(string address, CancellationToken token)
     {
         try
         {
-            PingReply reply;
-            var options = new PingOptions(ttl, true);
-            var started = System.Diagnostics.Stopwatch.StartNew();
-            try
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            cts.CancelAfter(TimeSpan.FromMilliseconds(1500));
+            var entry = await Dns.GetHostEntryAsync(address, cts.Token).ConfigureAwait(false);
+            return string.IsNullOrWhiteSpace(entry.HostName) || string.Equals(entry.HostName, address, StringComparison.OrdinalIgnoreCase)
+                ? null
+                : entry.HostName;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<IcmpTraceProbe> IcmpProbeCoreAsync(
+        IPAddress target,
+        byte[] buffer,
+        int timeoutMs,
+        int ttl,
+        int probe,
+        int interfaceIndex,
+        string? sourceAddress,
+        CancellationToken token)
+    {
+        var req = new IcmpProbeRequest(target, buffer, timeoutMs, ttl, false, interfaceIndex, sourceAddress, (ttl * 100) + probe);
+        var reply = await IcmpTransportFactory.Current.SendAsync(req, token).ConfigureAwait(false);
+        var addr = reply.Status == IcmpEchoStatus.TimedOut ? null : reply.Address;
+        return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Icmp, reply.Status, addr, reply.RoundtripTimeMs, reply.Detail)
+        {
+            RoundtripMs = reply.RoundtripMs
+        };
+    }
+
+    internal static async Task<IcmpTraceProbe> UdpProbeCoreAsync(
+        IPAddress target,
+        int timeoutMs,
+        int ttl,
+        int probe,
+        int interfaceIndex,
+        string? sourceAddress,
+        CancellationToken token)
+    {
+        var family = target.AddressFamily;
+        var port = UdpBasePort + ((ttl - 1) * 3) + (probe - 1);
+        var started = Stopwatch.StartNew();
+
+        try
+        {
+            using var udp = new Socket(family, SocketType.Dgram, ProtocolType.Udp);
+            EgressBind.Apply(udp, interfaceIndex, sourceAddress);
+            udp.Ttl = (short)Math.Clamp(ttl, 1, 255);
+
+            if (OperatingSystem.IsLinux())
+                LinuxIcmpTransport.EnableErrorQueue(udp, family);
+
+            Socket? macIcmp = null;
+            if (OperatingSystem.IsMacOS())
             {
-                reply = await ping.SendPingAsync(target, TimeSpan.FromMilliseconds(timeoutMs), buffer, options, token)
-                    .ConfigureAwait(false);
-            }
-            catch (PlatformNotSupportedException) when (buffer.Length > 0)
-            {
-                reply = await ping.SendPingAsync(target, TimeSpan.FromMilliseconds(timeoutMs), [], options, token)
-                    .ConfigureAwait(false);
+                try
+                {
+                    macIcmp = new Socket(family, SocketType.Dgram, family == AddressFamily.InterNetworkV6 ? ProtocolType.IcmpV6 : ProtocolType.Icmp);
+                    macIcmp.ReceiveTimeout = timeoutMs;
+                }
+                catch (SocketException)
+                {
+                    macIcmp?.Dispose();
+                    macIcmp = null;
+                }
             }
 
-            var status = MapStatus(reply.Status);
-            var address = MapAddress(reply.Address);
-            var measured = started.Elapsed.TotalMilliseconds;
-            var rtt = reply.RoundtripTime > 0 ? reply.RoundtripTime : (long)Math.Max(1, measured);
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Icmp, status, address, rtt, reply.Status.ToString())
+            try
             {
-                RoundtripMs = measured
-            };
+                var payload = new byte[32];
+                await udp.SendToAsync(payload, SocketFlags.None, new IPEndPoint(target, port), token).ConfigureAwait(false);
+
+                var deadline = started.ElapsedMilliseconds + timeoutMs;
+
+                if (OperatingSystem.IsLinux())
+                {
+                    while (true)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var remaining = (int)(deadline - started.ElapsedMilliseconds);
+                        if (remaining <= 0)
+                            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.TimedOut, null, started.ElapsedMilliseconds, "TimedOut") { RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2) };
+
+                        if (LinuxIcmpTransport.TryReadErrorQueue(udp, family, started.Elapsed, out var errReply))
+                        {
+                            var st = errReply.Status == IcmpEchoStatus.DestinationUnreachable && string.Equals(errReply.Address, target.ToString(), StringComparison.OrdinalIgnoreCase)
+                                ? IcmpEchoStatus.Success
+                                : errReply.Status;
+                            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, st, errReply.Address, errReply.RoundtripTimeMs, errReply.Detail) { RoundtripMs = errReply.RoundtripMs };
+                        }
+
+                        if (udp.Poll(Math.Min(remaining, 25) * 1000, SelectMode.SelectError))
+                        {
+                            if (LinuxIcmpTransport.TryReadErrorQueue(udp, family, started.Elapsed, out errReply))
+                            {
+                                var st = errReply.Status == IcmpEchoStatus.DestinationUnreachable && string.Equals(errReply.Address, target.ToString(), StringComparison.OrdinalIgnoreCase)
+                                    ? IcmpEchoStatus.Success
+                                    : errReply.Status;
+                                return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, st, errReply.Address, errReply.RoundtripTimeMs, errReply.Detail) { RoundtripMs = errReply.RoundtripMs };
+                            }
+                        }
+
+                        await Task.Delay(1, token).ConfigureAwait(false);
+                    }
+                }
+
+                if (OperatingSystem.IsMacOS() && macIcmp is not null)
+                {
+                    var recv = new byte[256];
+                    var anyEp = new IPEndPoint(family == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
+                    using var timed = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    timed.CancelAfter(timeoutMs);
+                    try
+                    {
+                        var got = await macIcmp.ReceiveFromAsync(recv, SocketFlags.None, anyEp, timed.Token).ConfigureAwait(false);
+                        var remote = (got.RemoteEndPoint as IPEndPoint)?.Address;
+                        var parsed = ParseUdpIcmpError(recv.AsSpan(0, got.ReceivedBytes), family, started.Elapsed, remote, target);
+                        if (parsed is not null)
+                            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, parsed.Status, parsed.Address, parsed.RoundtripTimeMs, parsed.Detail) { RoundtripMs = parsed.RoundtripMs };
+                    }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                    {
+                        return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.TimedOut, null, started.ElapsedMilliseconds, "TimedOut") { RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2) };
+                    }
+                }
+
+                // Windows without elevation: UDP intermediate hops require a raw socket (R-26).
+                if (OperatingSystem.IsWindows())
+                {
+                    if (IPAddress.IsLoopback(target))
+                        return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.Success, target.ToString(), started.ElapsedMilliseconds, null) { RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2) };
+
+                    return new IcmpTraceProbe(
+                        ttl,
+                        probe,
+                        ProbeProtocol.Udp,
+                        IcmpEchoStatus.ProtocolForbidden,
+                        null,
+                        started.ElapsedMilliseconds,
+                        "UDP trace intermediate hops on Windows require administrator rights (raw ICMP socket). Use ICMP or enable privileged mode.")
+                    {
+                        RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2)
+                    };
+                }
+
+                return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.TimedOut, null, started.ElapsedMilliseconds, "TimedOut") { RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2) };
+            }
+            finally
+            {
+                macIcmp?.Dispose();
+            }
         }
         catch (OperationCanceledException)
         {
             throw;
         }
-        catch (PlatformNotSupportedException)
+        catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionReset)
         {
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Icmp, IcmpEchoStatus.ProtocolForbidden, null, 0, "ICMP not permitted");
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.Success, target.ToString(), started.ElapsedMilliseconds, null) { RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2) };
         }
-        catch (PingException ex)
+        catch (SocketException ex)
         {
-            var forbidden = ex.Message.Contains("not permitted", StringComparison.OrdinalIgnoreCase)
-                || ex.InnerException is PlatformNotSupportedException;
-            return new IcmpTraceProbe(
-                ttl,
-                probe,
-                ProbeProtocol.Icmp,
-                forbidden ? IcmpEchoStatus.ProtocolForbidden : IcmpEchoStatus.Failed,
-                null,
-                0,
-                ex.InnerException?.Message ?? ex.Message);
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.Failed, null, started.ElapsedMilliseconds, ex.Message) { RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2) };
         }
     }
 
-    internal static async Task<IcmpTraceProbe> UdpProbeAsync(
-        string target,
+    internal static async Task<IcmpTraceProbe> TcpProbeCoreAsync(
+        IPAddress target,
+        int port,
         int timeoutMs,
         int ttl,
         int probe,
-        CancellationToken token,
-        RouteFamily family = RouteFamily.All,
-        int interfaceIndex = 0,
-        string? sourceAddress = null)
+        int interfaceIndex,
+        string? sourceAddress,
+        CancellationToken token)
     {
-        if (!IPAddress.TryParse(target, out var dest))
-        {
-            try
-            {
-                var pin = TraceResolve.Pin(family);
-                var addrs = pin is { } required
-                    ? await Dns.GetHostAddressesAsync(target, required, token).ConfigureAwait(false)
-                    : await Dns.GetHostAddressesAsync(target, token).ConfigureAwait(false);
-                dest = TraceResolve.Pick(addrs, family);
-            }
-            catch (SocketException)
-            {
-                dest = null;
-            }
-            catch (ArgumentException)
-            {
-                dest = null;
-            }
-        }
-        else if (TraceResolve.Pin(family) is { } required && dest.AddressFamily != required)
-        {
-            dest = null;
-        }
-
-        if (dest is null)
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.Failed, null, 0, "unresolved");
+        var family = target.AddressFamily;
+        var started = Stopwatch.StartNew();
 
         try
         {
-            using var socket = new Socket(dest.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
-            EgressBind.Apply(socket, interfaceIndex, sourceAddress);
-            socket.Ttl = (short)ttl;
-            socket.ReceiveTimeout = timeoutMs;
-            var remote = new IPEndPoint(dest, 33434 + ttl);
-            var started = System.Diagnostics.Stopwatch.StartNew();
-            await socket.SendToAsync(new byte[32], SocketFlags.None, remote, token).ConfigureAwait(false);
-            var buffer = new byte[512];
+            using var tcp = new Socket(family, SocketType.Stream, ProtocolType.Tcp);
+            EgressBind.Apply(tcp, interfaceIndex, sourceAddress);
+            tcp.Ttl = (short)Math.Clamp(ttl, 1, 255);
+
+            if (OperatingSystem.IsLinux())
+                LinuxIcmpTransport.EnableErrorQueue(tcp, family);
+
+            using var timed = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timed.CancelAfter(timeoutMs);
+
             try
             {
-                var received = await socket.ReceiveFromAsync(buffer, new IPEndPoint(
-                    dest.AddressFamily == AddressFamily.InterNetwork ? IPAddress.Any : IPAddress.IPv6Any, 0))
-                    .WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), token)
-                    .ConfigureAwait(false);
-                var from = received.RemoteEndPoint as IPEndPoint;
-                var address = from?.Address.ToString();
-                var reached = from is not null && from.Address.Equals(dest);
-                return new IcmpTraceProbe(
-                    ttl,
-                    probe,
-                    ProbeProtocol.Udp,
-                    reached ? IcmpEchoStatus.Success : IcmpEchoStatus.TtlExpired,
-                    address,
-                    (long)Math.Max(1, started.Elapsed.TotalMilliseconds),
-                    reached ? "udp-reached" : "udp-hop")
+                await tcp.ConnectAsync(new IPEndPoint(target, port), timed.Token).ConfigureAwait(false);
+                return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Success, target.ToString(), started.ElapsedMilliseconds, null)
                 {
-                    RoundtripMs = started.Elapsed.TotalMilliseconds
+                    RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2)
                 };
             }
-            catch (TimeoutException)
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionRefused)
             {
-                return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.TimedOut, null, timeoutMs, "timeout");
+                // RST from destination means we reached the destination!
+                return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Success, target.ToString(), started.ElapsedMilliseconds, "ConnectionRefused")
+                {
+                    RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2)
+                };
+            }
+            catch (Exception ex) when (ex is SocketException or OperationCanceledException && !token.IsCancellationRequested)
+            {
+                if (OperatingSystem.IsLinux() && LinuxIcmpTransport.TryReadErrorQueue(tcp, family, started.Elapsed, out var errReply))
+                {
+                    return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, errReply.Status, errReply.Address, errReply.RoundtripTimeMs, errReply.Detail)
+                    {
+                        RoundtripMs = errReply.RoundtripMs
+                    };
+                }
+
+                if (OperatingSystem.IsWindows())
+                {
+                    return new IcmpTraceProbe(
+                        ttl,
+                        probe,
+                        ProbeProtocol.Tcp,
+                        IcmpEchoStatus.ProtocolForbidden,
+                        null,
+                        started.ElapsedMilliseconds,
+                        "TCP trace intermediate hops on Windows require administrator rights. Use ICMP or enable privileged mode.")
+                    {
+                        RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2)
+                    };
+                }
+
+                return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.TimedOut, null, started.ElapsedMilliseconds, "TimedOut")
+                {
+                    RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2)
+                };
             }
         }
         catch (OperationCanceledException)
@@ -446,9 +539,57 @@ internal static class IcmpTraceEngine
         }
         catch (SocketException ex)
         {
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.TimedOut, null, 0, ex.SocketErrorCode.ToString());
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Failed, null, started.ElapsedMilliseconds, ex.Message)
+            {
+                RoundtripMs = Math.Round(started.Elapsed.TotalMilliseconds, 2)
+            };
         }
     }
+
+    internal static IcmpProbeReply? ParseUdpIcmpError(ReadOnlySpan<byte> raw, AddressFamily family, TimeSpan elapsed, IPAddress? remote, IPAddress target)
+    {
+        var icmp = raw;
+        if (family == AddressFamily.InterNetwork && raw.Length >= 20 && (raw[0] >> 4) == 4)
+        {
+            var ihl = (raw[0] & 0x0F) * 4;
+            if (ihl < 20 || raw.Length < ihl + 8)
+                return null;
+            icmp = raw[ihl..];
+        }
+
+        if (icmp.Length < 8)
+            return null;
+
+        var type = icmp[0];
+        var addr = remote?.ToString();
+        var rttMs = (long)elapsed.TotalMilliseconds;
+        var rttDouble = Math.Round(elapsed.TotalMilliseconds, 2);
+
+        if ((family == AddressFamily.InterNetwork && type == 11) || (family == AddressFamily.InterNetworkV6 && type == 3))
+            return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, 0, false, false, false, "TtlExpired");
+
+        if ((family == AddressFamily.InterNetwork && type == 3) || (family == AddressFamily.InterNetworkV6 && type == 1))
+        {
+            var reached = remote is not null && remote.Equals(target);
+            return new IcmpProbeReply(reached ? IcmpEchoStatus.Success : IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, 0, false, false, false, reached ? null : "Unreachable");
+        }
+
+        return null;
+    }
+
+    // Internal helpers kept for existing test compatibility.
+    internal static bool IsSilent(IcmpTraceProbe probe)
+        => probe.Address is null && probe.Status is IcmpEchoStatus.TimedOut or IcmpEchoStatus.Failed or IcmpEchoStatus.ProtocolForbidden;
+
+    internal static NetworkJobStatus DecideStatus(bool cancelled, bool reached, IReadOnlyList<IcmpTraceHop> hops)
+    {
+        if (cancelled) return NetworkJobStatus.Cancelled;
+        if (reached || hops.Any(h => h.Address is not null)) return NetworkJobStatus.Success;
+        return NetworkJobStatus.TimedOut;
+    }
+
+    internal static IcmpEchoStatus MapStatus(IPStatus status) => IcmpEchoEngine.MapStatus(status);
+    internal static string? MapAddress(IPAddress? address) => IcmpEchoEngine.MapAddress(address);
 
     internal static async Task<IcmpTraceProbe> TcpProbeAsync(
         string target,
@@ -456,94 +597,65 @@ internal static class IcmpTraceEngine
         int ttl,
         int probe,
         CancellationToken token,
-        RouteFamily family,
-        int port,
-        int interfaceIndex,
-        string? sourceAddress)
+        RouteFamily family = RouteFamily.All,
+        int port = IcmpTraceOptions.DefaultTcpPort,
+        int interfaceIndex = 0,
+        string? sourceAddress = null)
     {
-        if (!IPAddress.TryParse(target, out var dest))
-        {
-            try
-            {
-                var pin = TraceResolve.Pin(family);
-                var addrs = pin is { } required
-                    ? await Dns.GetHostAddressesAsync(target, required, token).ConfigureAwait(false)
-                    : await Dns.GetHostAddressesAsync(target, token).ConfigureAwait(false);
-                dest = TraceResolve.Pick(addrs, family);
-            }
-            catch (SocketException)
-            {
-                dest = null;
-            }
-            catch (ArgumentException)
-            {
-                dest = null;
-            }
-        }
-        else if (TraceResolve.Pin(family) is { } required && dest.AddressFamily != required)
-        {
-            dest = null;
-        }
-
-        if (dest is null)
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Failed, null, 0, "unresolved");
-
+        IPAddress ip;
         try
         {
-            using var socket = new Socket(dest.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
-            EgressBind.Apply(socket, interfaceIndex, sourceAddress);
-            socket.Ttl = (short)Math.Clamp(ttl, 1, 255);
-            socket.NoDelay = true;
-            var started = System.Diagnostics.Stopwatch.StartNew();
-            using var timed = CancellationTokenSource.CreateLinkedTokenSource(token);
-            timed.CancelAfter(timeoutMs);
-            try
-            {
-                await socket.ConnectAsync(dest, port, timed.Token).ConfigureAwait(false);
-                return new IcmpTraceProbe(
-                    ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Success, dest.ToString(), (long)Math.Max(1, started.Elapsed.TotalMilliseconds), "tcp-open")
-                {
-                    RoundtripMs = started.Elapsed.TotalMilliseconds
-                };
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested)
-            {
-                return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.TimedOut, null, timeoutMs, "timeout");
-            }
+            ip = await IcmpTransportFactory.ResolveTargetAsync(target, family, sourceAddress, token).ConfigureAwait(false);
         }
-        catch (OperationCanceledException)
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
         {
-            throw;
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Failed, null, 0, "unresolved");
         }
-        catch (SocketException ex)
-        {
-            var refused = ex.SocketErrorCode is SocketError.ConnectionRefused or SocketError.ConnectionReset;
-            if (refused)
-            {
-                return new IcmpTraceProbe(
-                    ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Success, dest.ToString(), 0, ex.SocketErrorCode.ToString());
-            }
-
-            var status = ex.SocketErrorCode is SocketError.HostUnreachable or SocketError.NetworkUnreachable
-                ? IcmpEchoStatus.DestinationUnreachable
-                : IcmpEchoStatus.TimedOut;
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, status, null, 0, ex.SocketErrorCode.ToString());
-        }
+        return await TcpProbeCoreAsync(ip, port, timeoutMs, ttl, probe, interfaceIndex, sourceAddress, token).ConfigureAwait(false);
     }
 
-    internal static IcmpEchoStatus MapStatus(IPStatus status) => status switch
-    {
-        IPStatus.Success => IcmpEchoStatus.Success,
-        IPStatus.TimedOut => IcmpEchoStatus.TimedOut,
-        IPStatus.TimeExceeded or IPStatus.TtlExpired or IPStatus.TtlReassemblyTimeExceeded => IcmpEchoStatus.TtlExpired,
-        IPStatus.DestinationNetworkUnreachable
-            or IPStatus.DestinationHostUnreachable
-            or IPStatus.DestinationUnreachable => IcmpEchoStatus.DestinationUnreachable,
-        _ => IcmpEchoStatus.Failed
-    };
+    internal static bool IsSilent(IcmpTraceHop hop)
+        => hop.Address is null && hop.Probes.All(p => p.Status is IcmpEchoStatus.TimedOut or IcmpEchoStatus.Failed or IcmpEchoStatus.ProtocolForbidden);
 
-    internal static string? MapAddress(IPAddress? address)
-        => address is null || Equals(address, IPAddress.Any) || Equals(address, IPAddress.IPv6Any)
-            ? null
-            : address.ToString();
+    internal static async Task<IcmpTraceProbe> UdpProbeAsync(string target, int timeoutMs, int ttl, int probe, CancellationToken token)
+    {
+        IPAddress ip;
+        try
+        {
+            ip = await IcmpTransportFactory.ResolveTargetAsync(target, RouteFamily.All, null, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.Failed, null, 0, "unresolved");
+        }
+        return await UdpProbeCoreAsync(ip, timeoutMs, ttl, probe, 0, null, token).ConfigureAwait(false);
+    }
+
+    internal static async Task<IcmpTraceProbe> TcpProbeAsync(string target, int port, int timeoutMs, int ttl, int probe, CancellationToken token)
+    {
+        IPAddress ip;
+        try
+        {
+            ip = await IcmpTransportFactory.ResolveTargetAsync(target, RouteFamily.All, null, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Failed, null, 0, "unresolved");
+        }
+        return await TcpProbeCoreAsync(ip, port, timeoutMs, ttl, probe, 0, null, token).ConfigureAwait(false);
+    }
+
+    internal static async Task<IcmpTraceProbe> IcmpProbeAsync(Ping _, string target, byte[] buffer, int timeoutMs, int ttl, int probe, CancellationToken token)
+    {
+        IPAddress ip;
+        try
+        {
+            ip = await IcmpTransportFactory.ResolveTargetAsync(target, RouteFamily.All, null, token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
+        {
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Icmp, IcmpEchoStatus.Failed, null, 0, "unresolved");
+        }
+        return await IcmpProbeCoreAsync(ip, buffer, timeoutMs, ttl, probe, 0, null, token).ConfigureAwait(false);
+    }
 }

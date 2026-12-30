@@ -15,10 +15,15 @@ public sealed class PathpingOptions
     public TimeSpan SampleInterval { get; set; } = TimeSpan.FromMilliseconds(200);
     public int BufferSize { get; set; } = IcmpEchoOptions.DefaultBufferSize;
     public bool PreferUdp { get; set; }
+    public ProbeProtocol? Protocol { get; set; }
+    public bool ResolveNames { get; set; } = true;
     public int TcpPort { get; set; } = IcmpTraceOptions.DefaultTcpPort;
     public int InterfaceIndex { get; set; }
     public string? SourceAddress { get; set; }
     public RouteFamily Family { get; set; } = RouteFamily.All;
+    public TimeSpan? MaxDuration { get; set; }
+    public Action<PathpingHop>? OnHop { get; set; }
+    public Action<IcmpTraceHop>? OnWalkHop { get; set; }
 }
 
 public sealed record PathpingHop(
@@ -42,4 +47,7 @@ public sealed record PathpingResult(
     bool Reached,
     ProbeProtocol ProbeProtocol,
     IcmpTraceResult Walk,
-    IReadOnlyList<PathpingHop> Hops);
+    IReadOnlyList<PathpingHop> Hops)
+{
+    public bool NeedsElevation { get; init; }
+}

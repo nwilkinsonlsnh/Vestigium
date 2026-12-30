@@ -37,4 +37,26 @@ public static partial class NetworkHelper
         cancellation.ThrowIfCancellationRequested();
         return await Task.Run(GetNetBiosStats, cancellation).ConfigureAwait(false);
     }
+
+    public static IAsyncEnumerable<IcmpTraceHop> TraceStream(
+        string target,
+        IcmpTraceOptions? options = null,
+        CancellationToken cancellationToken = default)
+        => IcmpTraceEngine.StreamAsync(target, options, cancellationToken);
+
+    public static Task<IReadOnlyList<NetworkRoute>> GetRoutesAsync(
+        NetworkRouteQuery query,
+        CancellationToken cancellationToken = default)
+        => Task.Run(() => GetRoutes(query), cancellationToken);
+
+    public static Task<IReadOnlyList<NetworkNeighbor>> GetNeighborsAsync(
+        NetworkNeighborQuery query,
+        CancellationToken cancellationToken = default)
+        => Task.Run(() => GetNeighbors(query), cancellationToken);
+
+    public static Task<NeighborProbeResult> ProbeNeighborAsync(
+        string address,
+        NeighborProbeOptions? options = null,
+        CancellationToken cancellationToken = default)
+        => NeighborProbeEngine.ProbeAsync(address, options, cancellationToken);
 }

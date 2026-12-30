@@ -50,9 +50,11 @@ public sealed class NetworkCoverageBoostTests : IDisposable
         var all = NetworkLinuxTables.GetRoutes(RouteFamily.All);
         Assert.True(all.Count >= v4.Count);
         var neighbors = NetworkLinuxTables.GetNeighbors();
-        Assert.Contains(neighbors, n => n is { State: "Reachable", MacAddress: "aa:bb:cc:dd:ee:ff" });
+        // PR15 R-57: MAC addresses use one format (upper case) on every system.
+        Assert.Contains(neighbors, n => n is { State: "Reachable", MacAddress: "AA:BB:CC:DD:EE:FF" });
         Assert.Contains(neighbors, n => n is { State: "Permanent", MacAddress: null });
-        Assert.Contains(neighbors, n => n.State == "Failed");
+        // PR15 R-54, R-57: neighbor states use one format on every system; NUD_FAILED is Unreachable.
+        Assert.Contains(neighbors, n => n.State == "Unreachable");
         Assert.Contains(neighbors, n => n.State == "Incomplete");
     }
 

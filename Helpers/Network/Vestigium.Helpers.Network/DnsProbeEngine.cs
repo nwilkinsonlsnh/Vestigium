@@ -15,9 +15,11 @@ internal static class DnsProbeEngine
 
     internal static DnsProbeStatus Map(DnsRcode rcode) => rcode switch
     {
+        DnsRcode.NoError or DnsRcode.NxDomain => DnsProbeStatus.Answered,
         DnsRcode.Timeout => DnsProbeStatus.TimedOut,
         DnsRcode.Refused => DnsProbeStatus.Refused,
-        _ => DnsProbeStatus.Answered
+        DnsRcode.ServFail => DnsProbeStatus.ServFail,
+        _ => DnsProbeStatus.Failed
     };
 
     private static async Task<DnsProbeResult> RunAsync(

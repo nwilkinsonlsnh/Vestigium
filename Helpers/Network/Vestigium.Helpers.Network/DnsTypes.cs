@@ -28,6 +28,9 @@ public enum DnsRcode
 
 public sealed class DnsLookupOptions
 {
+    public const int MinConcurrency = 1;
+    public const int MaxAllowedConcurrency = 16;
+
     public DnsRecordType Type { get; set; } = DnsRecordType.A;
     public string? Server { get; set; }
     public int Port { get; set; } = 53;
@@ -35,6 +38,7 @@ public sealed class DnsLookupOptions
     public bool RecursionDesired { get; set; } = true;
     public int InterfaceIndex { get; set; }
     public string? SourceAddress { get; set; }
+    public int MaxConcurrency { get; set; } = MinConcurrency;
 }
 
 public sealed record DnsRecord(

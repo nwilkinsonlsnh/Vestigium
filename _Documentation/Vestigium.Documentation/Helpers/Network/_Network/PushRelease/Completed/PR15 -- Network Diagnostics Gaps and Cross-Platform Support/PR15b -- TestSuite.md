@@ -2,7 +2,7 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR15-TEST
-**Version:** 3
+**Version:** 4
 **Status:** Draft
 **Date:** 29 December 2026
 **Companions:** `PR15 -- Requirements.md`, `PR15a -- Implementation.md`, `PR15c -- Documentation.md`
@@ -20,6 +20,8 @@ Verification of the PR15 changes. The cases map to section 3 of `PR15 -- Require
 
 - `Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests` is new, targets `net10.0`, uses xUnit, and is listed under `/Tests/Helpers/Network/` in `Vestigium.slnx`. `Vestigium.Helpers.Network` grants it `InternalsVisibleTo`.
 - `Tests/Helpers/Network/Vestigium.Helpers.Network.Tests` keeps its tests. Tests that expect the old behavior of section 4.1 of the requirements are updated.
+- Existing tests updated for PR15 behavior: `NetworkPrintAsyncTests.Cancelled_token_throws_before_the_hop` names the `(RouteFamily, CancellationToken)` overload of `GetRoutesAsync` (R-42); `PathpingBindTests` checks the egress bind in the rewritten UDP probe and the bind passed by the pathping sample (R-03, R-34); `NetworkHotspotTests.Subnet_more_guards_and_kinds` expects `PtrHint` for a `/16` (R-12); `NetworkSubnetTests.Describe_ipv6_slash32` expects the IPv6 `SubnetMask` (R-14); `Branch90CrapLinuxTablesTests` and `NetworkCoverageBoostTests.Linux_tables_parse_proc_fixtures` expect `Unreachable` for NUD_FAILED and upper-case MAC addresses (R-54, R-57).
+- Regressions found by the existing tests were fixed in the library: the `icmpTrace` job kind, the `pathping-` job id prefix, the family-pin check of an IP literal at job creation, and the `unresolved` probe detail.
 - The name of each new test method starts with `PR15_` and the number of its case.
 
 ---
@@ -89,7 +91,7 @@ A case marked with a platform runs only there and is skipped elsewhere. Fixture 
 
 ## 3. Continuous Integration
 
-`.github/workflows/network-tests.yml` runs the cross-platform project on `windows-latest`, `ubuntu-latest` and `macos-latest` for changes under `Helpers/Network/` and `Tests/Helpers/Network/`. The Linux job allows datagram ICMP for the runner's group. A separate Linux step with ICMP refused checks R-07.
+`.github/workflows/network-tests.yml` runs the cross-platform project on `windows-latest`, `ubuntu-latest` and `macos-latest`, and the `windows-latest` job also runs the existing `Vestigium.Helpers.Network.Tests` for changes under `Helpers/Network/` and `Tests/Helpers/Network/`. The Linux job allows datagram ICMP for the runner's group. A separate Linux step with ICMP refused checks R-07.
 
 ---
 
@@ -119,3 +121,4 @@ A case marked with a platform runs only there and is skipped elsewhere. Fixture 
 | 1 | 29 Dec 2026 | Nathaniel Wilkinson | Initial draft of the PR15 test cases. |
 | 2 | 29 Dec 2026 | Nathaniel Wilkinson | Renumbered to PR15 and added action and elevation cases. |
 | 3 | 29 Dec 2026 | Nathaniel Wilkinson | Added the DNS cache listing privilege case. |
+| 4 | 30 Dec 2026 | Nathaniel Wilkinson | Recorded the existing tests updated for PR15 and the Windows CI run of the existing test project. |

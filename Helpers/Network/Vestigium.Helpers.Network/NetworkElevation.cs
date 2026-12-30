@@ -1,0 +1,226 @@
+using System.Runtime.InteropServices;
+
+namespace Vestigium.Helpers.Network;
+
+public enum NetworkOperation
+{
+    IcmpEcho,
+    Trace,
+    PathMtu,
+    Pathping,
+    GetConnections,
+    ProbeNeighbor,
+    ReleaseDhcp,
+    RenewDhcp,
+    FlushDnsCache,
+    GetDnsCache,
+    RegisterDns
+}
+
+public interface INetworkElevationProvider
+{
+    bool IsEnabled { get; }
+    IReadOnlySet<NetworkOperation> SupportedOperations { get; }
+    Task<TResult> ExecuteAsync<TRequest, TResult>(
+        NetworkOperation operation,
+        TRequest request,
+        Action<object>? onProgress,
+        CancellationToken cancellationToken);
+}
+
+public sealed record IcmpEchoElevationRequest(
+    string Target,
+    int Count,
+    int TimeoutMs,
+    int IntervalMs,
+    int BufferSize,
+    int Ttl,
+    bool DontFragment,
+    int? MaxDurationMs,
+    bool AllowBurst,
+    int InterfaceIndex,
+    string? SourceAddress,
+    RouteFamily Family);
+
+public sealed record TraceElevationRequest(
+    string Target,
+    int MaxHops,
+    int ProbesPerHop,
+    int ParallelHops,
+    int TimeoutMs,
+    int BufferSize,
+    bool PreferUdp,
+    ProbeProtocol? Protocol,
+    int TcpPort,
+    int InterfaceIndex,
+    string? SourceAddress,
+    RouteFamily Family,
+    bool ResolveNames,
+    bool AllProbes);
+
+public sealed record PathMtuElevationRequest(
+    string Target,
+    int TimeoutMs,
+    int MinPayload,
+    int MaxPayload,
+    bool HasExplicitMaxPayload,
+    int InterfaceIndex,
+    string? SourceAddress,
+    RouteFamily Family,
+    int MaxDurationMs,
+    int MaxProbes);
+
+public sealed record PathpingElevationRequest(
+    string Target,
+    int MaxHops,
+    int ProbesPerHop,
+    int SamplesPerHop,
+    int TimeoutMs,
+    int SampleIntervalMs,
+    int BufferSize,
+    bool PreferUdp,
+    ProbeProtocol? Protocol,
+    bool ResolveNames,
+    int TcpPort,
+    int InterfaceIndex,
+    string? SourceAddress,
+    RouteFamily Family,
+    int? MaxDurationMs);
+
+public sealed record GetConnectionsElevationRequest(
+    TransportProtocol? Protocol,
+    bool ListeningOnly,
+    bool EstablishedOnly,
+    RouteFamily Family,
+    int? Port,
+    int? ProcessId,
+    string? ProcessName);
+
+public sealed record ProbeNeighborElevationRequest(
+    string Address,
+    int TimeoutMs);
+
+public sealed record DhcpActionElevationRequest(
+    string AdapterName);
+
+public sealed record EmptyElevationRequest();
+
+internal enum ElevationRoute
+{
+    RunInProcess,
+    UseProvider,
+    BlockedDisabled
+}
+
+public static class NetworkElevation
+{
+    private static readonly object Gate = new();
+    private static INetworkElevationProvider? _current;
+
+    public static INetworkElevationProvider? Current
+    {
+        get
+        {
+            lock (Gate)
+                return _current;
+        }
+    }
+
+    public static IDisposable Attach(INetworkElevationProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        INetworkElevationProvider? previous;
+        lock (Gate)
+        {
+            previous = _current;
+            _current = provider;
+        }
+
+        return new Registration(provider, previous);
+    }
+
+    internal static ElevationRoute Route(NetworkOperation operation, bool supportedInProcess = true)
+    {
+        var provider = Current;
+        if (provider is null)
+            return ElevationRoute.RunInProcess;
+
+        if (!provider.IsEnabled)
+            return ElevationRoute.BlockedDisabled;
+
+        // R-78: When enabled, run in-process if IsElevated and the library supports it;
+        // otherwise route through the provider (e.g. macOS DHCP release is served by provider even when root).
+        if (IsProcessElevated() && supportedInProcess)
+            return ElevationRoute.RunInProcess;
+
+        if (provider.SupportedOperations.Contains(operation))
+            return ElevationRoute.UseProvider;
+
+        return supportedInProcess ? ElevationRoute.RunInProcess : ElevationRoute.BlockedDisabled;
+    }
+
+    internal static bool IsProcessElevated()
+    {
+        if (OperatingSystem.IsWindows())
+            return IsWindowsElevated();
+        if (OperatingSystem.IsLinux())
+            return LinuxGetEuid() == 0;
+        if (OperatingSystem.IsMacOS())
+            return MacGetEuid() == 0;
+        return false;
+    }
+
+    private static bool IsWindowsElevated()
+    {
+        const uint tokenQuery = 0x0008;
+        const int tokenElevationClass = 20;
+        if (!OpenProcessToken(GetCurrentProcess(), tokenQuery, out var token))
+            return false;
+        try
+        {
+            var elevation = 0;
+            if (!GetTokenInformation(token, tokenElevationClass, out elevation, sizeof(int), out _))
+                return false;
+            return elevation != 0;
+        }
+        finally
+        {
+            CloseHandle(token);
+        }
+    }
+
+    private sealed class Registration(INetworkElevationProvider installed, INetworkElevationProvider? previous) : IDisposable
+    {
+        private int _disposed;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+                return;
+
+            lock (Gate)
+            {
+                if (ReferenceEquals(_current, installed))
+                    _current = previous;
+            }
+        }
+    }
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr GetCurrentProcess();
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr processHandle, uint desiredAccess, out IntPtr tokenHandle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(IntPtr tokenHandle, int tokenInformationClass, out int tokenInformation, int tokenInformationLength, out int returnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("libc", EntryPoint = "geteuid")]
+    private static extern uint LinuxGetEuid();
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "geteuid")]
+    private static extern uint MacGetEuid();
+}

@@ -18,7 +18,13 @@ public enum RouteFamily
 public sealed record NetworkConnectionQuery(
     TransportProtocol? Protocol = null,
     bool ListeningOnly = false,
-    bool EstablishedOnly = false);
+    bool EstablishedOnly = false)
+{
+    public RouteFamily Family { get; init; } = RouteFamily.All;
+    public int? Port { get; init; }
+    public int? ProcessId { get; init; }
+    public string? ProcessName { get; init; }
+}
 
 public sealed record NetworkConnection(
     TransportProtocol Protocol,
@@ -29,7 +35,10 @@ public sealed record NetworkConnection(
     int? RemotePort,
     string? State,
     int? ProcessId,
-    string? ProcessName);
+    string? ProcessName)
+{
+    public bool OwnerHidden { get; init; }
+}
 
 public sealed record TcpStatisticsSnapshot(
     long ConnectionsAccepted,
@@ -48,11 +57,42 @@ public sealed record UdpStatisticsSnapshot(
     long IncomingDatagramsDiscarded,
     long IncomingDatagramsWithErrors);
 
+public sealed record IpStatisticsSnapshot(
+    long PacketsReceived,
+    long PacketsSent,
+    long PacketsForwarded,
+    long PacketsDiscarded,
+    long PacketsInError);
+
+public sealed record IcmpStatisticsSnapshot(
+    long MessagesReceived,
+    long MessagesSent,
+    long MessagesInError,
+    long EchoRequests,
+    long EchoReplies,
+    long DestinationUnreachable,
+    long TimeExceeded);
+
 public sealed record NetworkStackStatistics(
     TcpStatisticsSnapshot? TcpIPv4,
     TcpStatisticsSnapshot? TcpIPv6,
     UdpStatisticsSnapshot? UdpIPv4,
-    UdpStatisticsSnapshot? UdpIPv6);
+    UdpStatisticsSnapshot? UdpIPv6)
+{
+    public IpStatisticsSnapshot? IpIPv4 { get; init; }
+    public IpStatisticsSnapshot? IpIPv6 { get; init; }
+    public IcmpStatisticsSnapshot? IcmpIPv4 { get; init; }
+    public IcmpStatisticsSnapshot? IcmpIPv6 { get; init; }
+    public bool CombinedFamilies { get; init; }
+}
+
+public sealed record NetworkRouteQuery(
+    RouteFamily Family = RouteFamily.All,
+    string? Destination = null,
+    int? InterfaceIndex = null,
+    string? InterfaceName = null,
+    string? Gateway = null,
+    bool DefaultOnly = false);
 
 public sealed record NetworkRoute(
     AddressFamily Family,
@@ -65,6 +105,12 @@ public sealed record NetworkRoute(
     int Metric,
     bool IsPersistent,
     string? Protocol);
+
+public sealed record NetworkNeighborQuery(
+    RouteFamily Family = RouteFamily.All,
+    int? InterfaceIndex = null,
+    string? InterfaceName = null,
+    string? State = null);
 
 public sealed record NetworkNeighbor(
     AddressFamily Family,
