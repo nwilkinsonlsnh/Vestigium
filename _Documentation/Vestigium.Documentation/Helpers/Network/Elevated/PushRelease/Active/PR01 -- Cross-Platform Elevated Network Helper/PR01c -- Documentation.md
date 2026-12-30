@@ -24,6 +24,7 @@ The documents that change with PR01, and the release steps.
 | `Helpers/Network/Vestigium.Helpers.Network.Elevated/README.md` | Written with usage, the allow-list and the per-system elevation notes. |
 | `_Documentation/Vestigium.Documentation/_Solution/Vestigium_ProjectMap.md`, `Vestigium_Composition.md` | The new package and its dependency on `Vestigium.Helpers.Network`. |
 | `nwilkinsonlsnh/Vestigium.Web`: `index.html` | The new package, with the website update of Arp PR01. |
+| `.github/workflows/publish-nuget.yml` | Added the vNugetPub `Check symbols` step to match `Vestigium.Suite`. |
 
 The brand is written as **Vestigium**. `Vestigium.Helpers.Network.Elevated` is licensed under MIT.
 
@@ -51,3 +52,4 @@ Add a row when this file changes. Do not bump the revision of a living document 
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 29 Dec 2026 | Nathaniel Wilkinson | Initial draft documentation notes for PR01. |
+| 2 | 30 Dec 2026 | Vestigium | Recorded the `publish-nuget.yml` Check symbols update and living docs. |
