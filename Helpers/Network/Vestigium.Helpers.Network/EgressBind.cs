@@ -115,10 +115,12 @@ internal static class EgressBind
 
         if (OperatingSystem.IsMacOS())
         {
+            Span<byte> idxBytes = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(idxBytes, interfaceIndex);
             if (socket.AddressFamily == AddressFamily.InterNetworkV6)
-                socket.SetSocketOption(SocketOptionLevel.IPv6, (SocketOptionName)MacIpv6BoundIf, interfaceIndex);
+                socket.SetRawSocketOption(41 /* IPPROTO_IPV6 */, MacIpv6BoundIf, idxBytes);
             else
-                socket.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)MacIpBoundIf, interfaceIndex);
+                socket.SetRawSocketOption(0 /* IPPROTO_IP */, MacIpBoundIf, idxBytes);
 
             return;
         }
@@ -164,7 +166,9 @@ internal static class EgressBind
 
         if (OperatingSystem.IsMacOS())
         {
-            socket.SetSocketOption(SocketOptionLevel.IPv6, (SocketOptionName)MacIpv6DontFrag, val);
+            Span<byte> valBytes = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(valBytes, val);
+            socket.SetRawSocketOption(41 /* IPPROTO_IPV6 */, MacIpv6DontFrag, valBytes);
             return;
         }
 

@@ -183,7 +183,11 @@ internal static class NetworkInventoryEngine
             }
         }
 
-        if (OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows() && index is null or <= 0)
+            index = TryGetWindowsInterfaceIndex(nic.Id);
+        else if (OperatingSystem.IsMacOS() && index is null or <= 0)
+            index = TryGetMacInterfaceIndex(nic.Name);
+        else if (OperatingSystem.IsLinux())
         {
             if (index is null or <= 0)
                 index = TryReadLinuxSysInt($"/sys/class/net/{nic.Name}/ifindex");
@@ -474,6 +478,47 @@ internal static class NetworkInventoryEngine
             return null;
         }
     }
+
+    private static int? TryGetWindowsInterfaceIndex(string nicId)
+    {
+        if (!Guid.TryParse(nicId, out var guid))
+            return null;
+        try
+        {
+            if (ConvertInterfaceGuidToLuid(ref guid, out var luid) == 0
+                && ConvertInterfaceLuidToIndex(ref luid, out var idx) == 0
+                && idx > 0)
+            {
+                return (int)idx;
+            }
+        }
+        catch (Exception)
+        {
+        }
+        return null;
+    }
+
+    private static int? TryGetMacInterfaceIndex(string name)
+    {
+        try
+        {
+            var idx = MacIfNameToIndex(name);
+            return idx > 0 ? (int)idx : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    [DllImport("iphlpapi.dll", ExactSpelling = true)]
+    private static extern int ConvertInterfaceGuidToLuid(ref Guid interfaceGuid, out ulong interfaceLuid);
+
+    [DllImport("iphlpapi.dll", ExactSpelling = true)]
+    private static extern int ConvertInterfaceLuidToIndex(ref ulong interfaceLuid, out uint interfaceIndex);
+
+    [DllImport("libSystem.B.dylib", EntryPoint = "if_nametoindex", CharSet = CharSet.Ansi)]
+    private static extern uint MacIfNameToIndex(string ifname);
 
     private static int? TryReadLinuxSysInt(string path)
     {

@@ -42,8 +42,8 @@
       <PackagePath>\</PackagePath>
       <CopyToOutputDirectory>Never</CopyToOutputDirectory>
     </Content>
-    <None Include="EventCatalog\network.json" Pack="true" PackagePath="contentFiles\any\any\EventCatalog\" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="_Data\oui-snapshot.txt" Pack="true" PackagePath="contentFiles\any\any\NetworkData\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="EventCatalog\network.json" Pack="true" PackagePath="contentFiles/any/any/EventCatalog" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="_Data\oui-snapshot.txt" Pack="true" PackagePath="contentFiles/any/any/NetworkData" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="_Data\oui-snapshot.txt" LogicalName="Vestigium.Helpers.Network.Data.oui-snapshot.txt" />
   </ItemGroup>
 </Project>

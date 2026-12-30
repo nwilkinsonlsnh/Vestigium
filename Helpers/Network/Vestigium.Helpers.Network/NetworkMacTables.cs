@@ -203,26 +203,30 @@ internal static class NetworkMacTables
                     if (gotSock < 280)
                         continue;
 
-                    // socket_fdinfo: proc_fileinfo (152 bytes) + socket_info (offset 152).
-                    // Inside socket_info: soi_stat (136) -> offset 288: soi_so(8), soi_pcb(8), soi_type(4), soi_protocol(4), soi_family(4)
-                    // Offsets: soi_type @ 304, soi_protocol @ 308, soi_family @ 312, soi_kind @ 336, soi_proto (in_sockinfo) @ 344.
-                    if (gotSock < 420)
+                    // 64-bit Darwin struct socket_fdinfo:
+                    //   proc_fileinfo (0..24) + socket_info (24..):
+                    //   soi_stat (24..160, 136 bytes), soi_so (160), soi_pcb (168),
+                    //   soi_type (176), soi_protocol (180), soi_family (184),
+                    //   soi_kind (256: SOCKINFO_IN=1, SOCKINFO_TCP=2),
+                    //   soi_proto / in_sockinfo (264):
+                    //     insi_fport (264, net order in low 16), insi_lport (268, net order in low 16),
+                    //     insi_vflag (288), insi_faddr (296, v4 at 308), insi_laddr (312, v4 at 324).
+                    if (gotSock < 328)
                         continue;
 
-                    var proto = Marshal.ReadInt32(sockBuf, 308);
-                    var fam = Marshal.ReadInt32(sockBuf, 312);
-                    if (proto is not (6 or 17))
+                    var kind = Marshal.ReadInt32(sockBuf, 256);
+                    var proto = Marshal.ReadInt32(sockBuf, 180);
+                    var fam = Marshal.ReadInt32(sockBuf, 184);
+                    if (kind is not (1 or 2))
                         continue;
                     if (fam != AfInet && fam != AfInet6)
                         continue;
 
-                    var tp = proto == 6 ? TransportProtocol.Tcp : TransportProtocol.Udp;
+                    var tp = (kind == 2 || proto == 6) ? TransportProtocol.Tcp : TransportProtocol.Udp;
                     var af = fam == AfInet6 ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork;
 
-                    // in_sockinfo @ 344: insi_fport (344, 4 bytes, net order in low 16), insi_lport (348, 4 bytes, net order in low 16)
-                    // insi_faddr @ 376 (16 bytes; v4 at +12 = 388), insi_laddr @ 392 (16 bytes; v4 at +12 = 404).
-                    var fportRaw = (ushort)Marshal.ReadInt32(sockBuf, 344);
-                    var lportRaw = (ushort)Marshal.ReadInt32(sockBuf, 348);
+                    var fportRaw = (ushort)Marshal.ReadInt32(sockBuf, 264);
+                    var lportRaw = (ushort)Marshal.ReadInt32(sockBuf, 268);
                     var fport = BinaryPrimitives.ReverseEndianness(fportRaw);
                     var lport = BinaryPrimitives.ReverseEndianness(lportRaw);
 
@@ -231,8 +235,8 @@ internal static class NetworkMacTables
                     {
                         var fb = new byte[16];
                         var lb = new byte[16];
-                        Marshal.Copy(sockBuf + 376, fb, 0, 16);
-                        Marshal.Copy(sockBuf + 392, lb, 0, 16);
+                        Marshal.Copy(sockBuf + 296, fb, 0, 16);
+                        Marshal.Copy(sockBuf + 312, lb, 0, 16);
                         faddr = new IPAddress(fb).ToString();
                         laddr = new IPAddress(lb).ToString();
                     }
@@ -240,8 +244,8 @@ internal static class NetworkMacTables
                     {
                         var fb = new byte[4];
                         var lb = new byte[4];
-                        Marshal.Copy(sockBuf + 388, fb, 0, 4);
-                        Marshal.Copy(sockBuf + 404, lb, 0, 4);
+                        Marshal.Copy(sockBuf + 308, fb, 0, 4);
+                        Marshal.Copy(sockBuf + 324, lb, 0, 4);
                         faddr = new IPAddress(fb).ToString();
                         laddr = new IPAddress(lb).ToString();
                     }
