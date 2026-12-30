@@ -16,6 +16,13 @@ internal sealed record IcmpProbeRequest(
     string? SourceAddress,
     int Sequence);
 
+internal enum WindowsTooBigSource
+{
+    None,
+    Error,
+    ReplyStatus
+}
+
 internal sealed record IcmpProbeReply(
     IcmpEchoStatus Status,
     string? Address,
@@ -25,7 +32,13 @@ internal sealed record IcmpProbeReply(
     bool PayloadRestricted,
     bool IsTooBig,
     bool NeedsElevation,
-    string? Detail);
+    string? Detail)
+{
+    public PathMtuTooBigOrigin? TooBigOrigin { get; init; }
+    public string? ReplyAddress { get; init; }
+    public WindowsTooBigSource WindowsTooBig { get; init; }
+    public double? MeasuredElapsedMs { get; init; }
+}
 
 internal interface IIcmpTransport
 {
@@ -250,13 +263,14 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
             }
 
             var native = MemoryMarshal.Read<IcmpEchoReplyNative>(replyBuffer);
-            var replyAddr = native.Address == 0
-                ? request.Destination.ToString()
+            var rawReplyAddr = native.Address == 0
+                ? null
                 : new IPAddress(native.Address).ToString();
+            var replyAddr = rawReplyAddr ?? request.Destination.ToString();
             var rttMs = native.RoundTripTime;
             var rttDouble = rttMs > 0 ? rttMs : Math.Round(elapsedMs, 2);
 
-            return MapWindowsStatus(native.Status, replyAddr, rttMs, rttDouble, native.Options.Ttl);
+            return MapWindowsStatus(native.Status, replyAddr, rawReplyAddr, rttMs, rttDouble, elapsedMs, native.Options.Ttl);
         }
         finally
         {
@@ -333,10 +347,11 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
             var rttMs = BinaryPrimitives.ReadUInt32LittleEndian(replyBuffer.AsSpan(32, 4));
 
             var replyIp = new IPAddress(addrSpan, scopeId);
-            var replyAddr = replyIp.Equals(IPAddress.IPv6Any) ? request.Destination.ToString() : replyIp.ToString();
+            var rawReplyAddr = replyIp.Equals(IPAddress.IPv6Any) ? null : replyIp.ToString();
+            var replyAddr = rawReplyAddr ?? request.Destination.ToString();
             var rttDouble = rttMs > 0 ? rttMs : Math.Round(elapsedMs, 2);
 
-            return MapWindowsStatus(status, replyAddr, rttMs, rttDouble, 0);
+            return MapWindowsStatus(status, replyAddr, rawReplyAddr, rttMs, rttDouble, elapsedMs, 0);
         }
         finally
         {
@@ -344,27 +359,75 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
         }
     }
 
-    private static IcmpProbeReply MapWindowsError(uint winErr, string dest, double elapsedMs)
+    internal static IcmpProbeReply MapWindowsError(uint winErr, string dest, double elapsedMs)
     {
-        if (winErr == 10040 || winErr == IpPacketTooBig)
-            return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, dest, (long)elapsedMs, Math.Round(elapsedMs, 2), 0, false, true, false, "PacketTooBig");
+        if (winErr == 10040)
+        {
+            return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, dest, (long)elapsedMs, Math.Round(elapsedMs, 2), 0, false, true, false, "MessageTooLong")
+            {
+                TooBigOrigin = PathMtuTooBigOrigin.Local,
+                ReplyAddress = null,
+                MeasuredElapsedMs = elapsedMs
+            };
+        }
+
+        if (winErr == IpPacketTooBig)
+        {
+            return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, dest, (long)elapsedMs, Math.Round(elapsedMs, 2), 0, false, true, false, "PacketTooBig")
+            {
+                TooBigOrigin = null,
+                ReplyAddress = null,
+                WindowsTooBig = WindowsTooBigSource.Error,
+                MeasuredElapsedMs = elapsedMs
+            };
+        }
+
         if (winErr == 5)
             return new IcmpProbeReply(IcmpEchoStatus.ProtocolForbidden, dest, 0, 0, 0, false, false, true, "Access denied.");
-        return MapWindowsStatus(winErr, dest, (long)elapsedMs, Math.Round(elapsedMs, 2), 0);
+        return MapWindowsStatus(winErr, dest, null, (long)elapsedMs, Math.Round(elapsedMs, 2), elapsedMs, 0);
     }
 
     internal static IcmpProbeReply MapWindowsStatus(uint status, string? addr, long rttMs, double rttDouble, int ttl)
+        => MapWindowsStatus(status, addr, addr, rttMs, rttDouble, rttDouble, ttl);
+
+    internal static IcmpProbeReply MapWindowsStatus(uint status, string? addr, string? rawReplyAddr, long rttMs, double rttDouble, double measuredElapsedMs, int ttl)
     {
         return status switch
         {
-            IpSuccess => new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null),
-            IpReqTimedOut => new IcmpProbeReply(IcmpEchoStatus.TimedOut, addr, rttMs, rttDouble, 0, false, false, false, "TimedOut"),
-            IpTtlExpiredTransit or IpTtlExpiredReassem => new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired"),
-            IpPacketTooBig => new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "PacketTooBig"),
+            IpSuccess => new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null)
+            {
+                ReplyAddress = rawReplyAddr ?? addr,
+                MeasuredElapsedMs = measuredElapsedMs
+            },
+            IpReqTimedOut => new IcmpProbeReply(IcmpEchoStatus.TimedOut, addr, rttMs, rttDouble, 0, false, false, false, "TimedOut")
+            {
+                ReplyAddress = null,
+                MeasuredElapsedMs = measuredElapsedMs
+            },
+            IpTtlExpiredTransit or IpTtlExpiredReassem => new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired")
+            {
+                ReplyAddress = rawReplyAddr,
+                MeasuredElapsedMs = measuredElapsedMs
+            },
+            IpPacketTooBig => new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "PacketTooBig")
+            {
+                TooBigOrigin = null,
+                ReplyAddress = rawReplyAddr,
+                WindowsTooBig = WindowsTooBigSource.ReplyStatus,
+                MeasuredElapsedMs = measuredElapsedMs
+            },
             IpDestNetUnreachable or IpDestHostUnreachable or IpDestProtUnreachable or IpDestPortUnreachable
                 or IpDestUnreachable or IpDestNoRoute or IpDestAddrUnreachable =>
-                new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable({status})"),
+                new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable({status})")
+                {
+                    ReplyAddress = rawReplyAddr,
+                    MeasuredElapsedMs = measuredElapsedMs
+                },
             _ => new IcmpProbeReply(IcmpEchoStatus.Failed, addr, rttMs, rttDouble, ttl, false, false, false, $"Win32({status})")
+            {
+                ReplyAddress = rawReplyAddr,
+                MeasuredElapsedMs = measuredElapsedMs
+            }
         };
     }
 
@@ -512,7 +575,8 @@ internal sealed class LinuxIcmpTransport : IIcmpTransport
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.MessageSize)
             {
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, true, false, "MessageTooLong");
+                var eq = TryReadErrorQueue(socket, family, started.Elapsed, out var eqErrReply) ? eqErrReply : null;
+                return MapMessageSizeError(isSend: true, eq, request.Destination.ToString(), started.Elapsed);
             }
 
             var receive = new byte[Math.Max(packet.Length + 128, 256)];
@@ -547,7 +611,8 @@ internal sealed class LinuxIcmpTransport : IIcmpTransport
                     }
                     catch (SocketException ex) when (ex.SocketErrorCode == SocketError.MessageSize)
                     {
-                        return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, true, false, "MessageTooLong");
+                        var eq = TryReadErrorQueue(socket, family, started.Elapsed, out var eqErrReply) ? eqErrReply : null;
+                        return MapMessageSizeError(isSend: false, eq, request.Destination.ToString(), started.Elapsed);
                     }
                     catch (SocketException)
                     {
@@ -739,26 +804,38 @@ internal sealed class LinuxIcmpTransport : IIcmpTransport
         var rttDouble = Math.Round(elapsed.TotalMilliseconds, 2);
 
         if (eeOrigin == SoEeOriginLocal && eeErrno == LinuxEmsgsize)
-            return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, true, false, $"MessageTooLong(mtu={eeInfo})");
+            return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, true, false, $"MessageTooLong(mtu={eeInfo})")
+            {
+                TooBigOrigin = PathMtuTooBigOrigin.Local,
+                ReplyAddress = null
+            };
 
         if (eeOrigin == SoEeOriginIcmp)
         {
             if (eeType == 11)
-                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, offender, rttMs, rttDouble, 0, false, false, false, "TtlExpired");
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, offender, rttMs, rttDouble, 0, false, false, false, "TtlExpired") { ReplyAddress = offender };
             if (eeType == 3 && eeCode == 4)
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, true, false, $"FragmentationNeeded(mtu={eeInfo})");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, true, false, $"FragmentationNeeded(mtu={eeInfo})")
+                {
+                    TooBigOrigin = PathMtuTooBigOrigin.Path,
+                    ReplyAddress = offender
+                };
             if (eeType == 3)
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, false, false, $"Unreachable(code={eeCode})");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, false, false, $"Unreachable(code={eeCode})") { ReplyAddress = offender };
         }
 
         if (eeOrigin == SoEeOriginIcmp6)
         {
             if (eeType == 3)
-                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, offender, rttMs, rttDouble, 0, false, false, false, "TtlExpired");
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, offender, rttMs, rttDouble, 0, false, false, false, "TtlExpired") { ReplyAddress = offender };
             if (eeType == 2)
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, true, false, $"PacketTooBig(mtu={eeInfo})");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, true, false, $"PacketTooBig(mtu={eeInfo})")
+                {
+                    TooBigOrigin = PathMtuTooBigOrigin.Path,
+                    ReplyAddress = offender
+                };
             if (eeType == 1)
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, false, false, $"Unreachable(code={eeCode})");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, offender, rttMs, rttDouble, 0, false, false, false, $"Unreachable(code={eeCode})") { ReplyAddress = offender };
         }
 
         return null;
@@ -804,15 +881,19 @@ internal sealed class LinuxIcmpTransport : IIcmpTransport
                     return null;
                 if (!isDgram && id != expectedId)
                     return null;
-                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null);
+                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null) { ReplyAddress = addr };
             }
 
             if (type == 11)
-                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired");
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired") { ReplyAddress = addr };
             if (type == 3 && code == 4)
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "FragmentationNeeded");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "FragmentationNeeded")
+                {
+                    TooBigOrigin = PathMtuTooBigOrigin.Path,
+                    ReplyAddress = addr
+                };
             if (type == 3)
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable(code={code})");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable(code={code})") { ReplyAddress = addr };
         }
         else
         {
@@ -822,18 +903,50 @@ internal sealed class LinuxIcmpTransport : IIcmpTransport
                     return null;
                 if (!isDgram && id != expectedId)
                     return null;
-                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null);
+                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null) { ReplyAddress = addr };
             }
 
             if (type == 3)
-                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired");
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired") { ReplyAddress = addr };
             if (type == 2)
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "PacketTooBig");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "PacketTooBig")
+                {
+                    TooBigOrigin = PathMtuTooBigOrigin.Path,
+                    ReplyAddress = addr
+                };
             if (type == 1)
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable(code={code})");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable(code={code})") { ReplyAddress = addr };
         }
 
         return null;
+    }
+
+    internal static IcmpProbeReply MapMessageSizeError(
+        bool isSend,
+        IcmpProbeReply? errorQueueReply,
+        string destination,
+        TimeSpan elapsed)
+    {
+        if (errorQueueReply is { IsTooBig: true })
+            return errorQueueReply;
+
+        var rttMs = (long)elapsed.TotalMilliseconds;
+        var rttDouble = Math.Round(elapsed.TotalMilliseconds, 2);
+        return new IcmpProbeReply(
+            IcmpEchoStatus.DestinationUnreachable,
+            destination,
+            rttMs,
+            rttDouble,
+            0,
+            false,
+            true,
+            false,
+            "MessageTooLong")
+        {
+            TooBigOrigin = isSend ? PathMtuTooBigOrigin.Local : PathMtuTooBigOrigin.Unknown,
+            ReplyAddress = null,
+            MeasuredElapsedMs = elapsed.TotalMilliseconds
+        };
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -905,7 +1018,7 @@ internal sealed class MacIcmpTransport : IIcmpTransport
             }
             catch (SocketException ex) when (ex.SocketErrorCode == SocketError.MessageSize)
             {
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, true, false, "MessageTooLong");
+                return LinuxIcmpTransport.MapMessageSizeError(isSend: true, null, request.Destination.ToString(), started.Elapsed);
             }
 
             var receive = new byte[Math.Max(packet.Length + 128, 256)];
@@ -989,14 +1102,14 @@ internal sealed class MacIcmpTransport : IIcmpTransport
             {
                 if (id != expectedId || seq != expectedSeq)
                     return null;
-                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null);
+                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null) { ReplyAddress = addr };
             }
 
             if (type == 11)
             {
                 if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
                     return null;
-                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired");
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired") { ReplyAddress = addr };
             }
 
             if (type == 3)
@@ -1004,7 +1117,11 @@ internal sealed class MacIcmpTransport : IIcmpTransport
                 if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
                     return null;
                 var tooBig = code == 4;
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, tooBig, false, tooBig ? "FragmentationNeeded" : $"Unreachable(code={code})");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, tooBig, false, tooBig ? "FragmentationNeeded" : $"Unreachable(code={code})")
+                {
+                    TooBigOrigin = tooBig ? PathMtuTooBigOrigin.Path : null,
+                    ReplyAddress = addr
+                };
             }
         }
         else
@@ -1013,28 +1130,32 @@ internal sealed class MacIcmpTransport : IIcmpTransport
             {
                 if (id != expectedId || seq != expectedSeq)
                     return null;
-                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null);
+                return new IcmpProbeReply(IcmpEchoStatus.Success, addr, rttMs, rttDouble, ttl, false, false, false, null) { ReplyAddress = addr };
             }
 
             if (type == 3)
             {
                 if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
                     return null;
-                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired");
+                return new IcmpProbeReply(IcmpEchoStatus.TtlExpired, addr, rttMs, rttDouble, ttl, false, false, false, "TtlExpired") { ReplyAddress = addr };
             }
 
             if (type == 2)
             {
                 if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
                     return null;
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "PacketTooBig");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, true, false, "PacketTooBig")
+                {
+                    TooBigOrigin = PathMtuTooBigOrigin.Path,
+                    ReplyAddress = addr
+                };
             }
 
             if (type == 1)
             {
                 if (!MatchesEmbeddedEcho(icmp[8..], family, expectedId, expectedSeq))
                     return null;
-                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable(code={code})");
+                return new IcmpProbeReply(IcmpEchoStatus.DestinationUnreachable, addr, rttMs, rttDouble, ttl, false, false, false, $"Unreachable(code={code})") { ReplyAddress = addr };
             }
         }
 

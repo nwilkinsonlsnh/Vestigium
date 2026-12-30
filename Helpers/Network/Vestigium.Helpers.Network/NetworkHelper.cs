@@ -92,6 +92,15 @@ public static partial class NetworkHelper
     public static NetworkJob<PathMtuResult> PathMtu(string target, PathMtuOptions? options = null)
         => PathMtuEngine.Create(target, options);
 
+    /// <summary>
+    /// Resolves the outgoing local adapter and interface MTU for <paramref name="target"/> without sending an ICMP probe.
+    /// </summary>
+    public static Task<NetworkEgress?> GetEgressAsync(
+        string target,
+        NetworkEgressQuery? query = null,
+        CancellationToken cancellation = default)
+        => EgressLookup.ResolveAsync(target, query, cancellation);
+
     public static IReadOnlyList<string> GetOsDnsServers()
     {
         using var scope = NetworkLog.Begin(HelperLog.Subcategories.Dns, nameof(GetOsDnsServers));

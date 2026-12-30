@@ -84,7 +84,7 @@ This library does not plot and will not grow a plot API.
 | 61 | TTL summary | Thin helper over existing ICMP replies: min/max/mode observed TTL and an **estimated** hop count. Does not probe. Does not call `IcmpTrace` / `Trace`. |
 | 62 | SNMP sysDescr | Optional one-shot UDP Get of `1.3.6.1.2.1.1.1.0`. Community is a caller parameter and is never logged. No walk. No set. No other OIDs. |
 | 63 | OUI reuse | Scoring may consume an existing OUI lookup result when the caller already has a MAC. This path does not call `ProbeNeighbor` or `GetNeighbors` and does not obtain a MAC. |
-| 64 | Local adapter MTU | `NetworkAdapter.Mtu` is the local interface MTU. Remote frame size is `PathMtu`. |
+| 64 | Local adapter MTU | `NetworkAdapter.Mtu` is the local interface MTU. Remote frame size is `PathMtu`. `GetEgressAsync` reports the family-specific adapter MTU. On Windows, the loopback interface reports an MTU of 4,294,967,295 (`0xFFFFFFFF`), which .NET reads as `-1`. `GetEgressAsync` returns `null` for `Mtu` and `MaxPayload`, and `PathMtu` keeps the previous limits, as it does for any unknown adapter MTU. Linux and macOS return their reported loopback MTUs. |
 | 65 | Sweep is a job | `NetworkHelper.ScanPorts` takes hosts and a `PortSet` and returns `NetworkJob<PortScanResult>`. Progress is `IProgress<NetworkProgress>`. |
 | 66 | Hosts are supplied | One host, or a small explicit list. No CIDR. No subnet expansion inside the job. |
 | 67 | Ports are supplied | Explicit list, begin–end range, or a named well-known set. Cap is 1024. Over the cap throws. |
@@ -146,14 +146,15 @@ Spawn CLI tools. Install cron/schtasks/systemd. HTTP reachability client beyond 
 | PR13 | Lab doors on 2.0.0. Progress total, `OpenOnly`, `ReadBanner`, lab sets, `HostsFromPrefix`, CSV. |
 | PR13a | Flat open row. `Rows` is the grid door. `Write` uses those rows. Package 2.1.0. |
 | PR14 | Opt-in MAC, IPv6 host list, `ProbeTls`, JSON, banner never logged. Package 2.1.1 — **shipped**. |
-| PR15 | Cross-platform diagnostics gaps (Windows, Linux, macOS), streaming trace, PMTU `Mtu` & bounds, subnet VLSM/paging/PTR, DNS concurrency/egress, 3-OS connections/stats/routes/neighbors, full `ProbeTls` chain/cipher/name-match, async `ProbeNeighbor`, DHCP/DNS cache actions, `INetworkElevationProvider`, 3-OS CI. Package 2.2.0. |
-| later | Scheduler package; `Vestigium.Helpers.Network.Elevated` 1.0.0 |
+| PR15 | Cross-platform diagnostics gaps (Windows, Linux, macOS), streaming trace, PMTU `Mtu` & bounds, subnet VLSM/paging/PTR, DNS concurrency/egress, 3-OS connections/stats/routes/neighbors, full `ProbeTls` chain/cipher/name-match, async `ProbeNeighbor`, DHCP/DNS cache actions, `INetworkElevationProvider`, 3-OS CI. Package 2.2.0 — **shipped**. |
+| PR16 | Path MTU search control and refusal origin: public `GetEgressAsync`, optional `LimitToAdapterMtu` and `StartWithMaxPayload`, `PathMtuTooBigOrigin` (`Local`/`Path`/`Unknown`), responder address & detail, Windows 11009 heuristic, Elevated forwarding & shared budget. Package 2.3.0 (with `Vestigium.Helpers.Network.Elevated` 1.1.0). |
+| later | Scheduler package |
 
 ---
 
 ## 15. Acceptance
 
-PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80, 89, 92, and 93 and adds decisions 96–105 (3-OS support, streaming trace, PMTU `Mtu` & limits, subnet paging/`LimitToRequested`/`NetworkCount`/`PtrZones`, DNS concurrency/egress/ServFail, 3-OS connection owners/stats/routes/neighbors, full `ProbeTls` inspection, cancellable `ProbeNeighborAsync`, DHCP/DNS cache actions, and `INetworkElevationProvider`). Decision 74 (no SYN) and Decision 58 (no CIDR inside the scan) stay.
+PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80, 89, 92, and 93 and adds decisions 96–105 (3-OS support, streaming trace, PMTU `Mtu` & limits, subnet paging/`LimitToRequested`/`NetworkCount`/`PtrZones`, DNS concurrency/egress/ServFail, 3-OS connection owners/stats/routes/neighbors, full `ProbeTls` inspection, cancellable `ProbeNeighborAsync`, DHCP/DNS cache actions, and `INetworkElevationProvider`). PR16 adds decisions 106–109 (`GetEgressAsync` family-specific adapter MTU lookup, opt-in `LimitToAdapterMtu` and `StartWithMaxPayload`, `PathMtuTooBigOrigin` with Windows 11009 heuristic, and shared caller/helper budget on elevated `PathMtu`). Decision 74 (no SYN) and Decision 58 (no CIDR inside the scan) stay.
 
 ## Document control
 
@@ -169,6 +170,7 @@ PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80,
 | 1.6 + PR14-08 | 31 Oct 2026 | PR14 doors. Decisions 89–95. Stamp 2.1.0. Opt-in MAC. IPv6 hosts. `ProbeTls`. JSON. Banner never logged. |
 | 1.6 + PR14-09 | 31 Oct 2026 | Stamp package 2.1.1. PR14 shipped. |
 | 1.6 + PR15-01 | 30 Dec 2026 | PR15 cross-platform diagnostics gaps, elevation provider, DHCP/DNS actions, 3-OS CI. Stamp package 2.2.0. |
+| 1.6 + PR16-01 | 30 Dec 2026 | PR16 egress lookup, adapter MTU cap, largest-size-first PMTU, refusal origin, Windows 11009 heuristic, elevated forwarding. Stamp package 2.3.0. |
 
 ---
 
@@ -180,3 +182,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 |---|---|---|---|
 | 1a | 11 Nov 2026 | Nathaniel Wilkinson | Initial monorepo release. Carried forward from the prior library contract. |
 | 1b | 30 Dec 2026 | Nathaniel Wilkinson | Updated for PR15 (2.2.0): Windows, Linux, and macOS first-class support, new diagnostics APIs, DHCP/DNS actions, and `INetworkElevationProvider`. |
+| 1c | 30 Dec 2026 | Nathaniel Wilkinson | Updated for PR16 (2.3.0): `GetEgressAsync`, adapter MTU limit, largest-size-first path MTU search, refusal origin, and elevated forwarding. |

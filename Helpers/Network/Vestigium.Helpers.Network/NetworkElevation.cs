@@ -68,7 +68,14 @@ public sealed record PathMtuElevationRequest(
     string? SourceAddress,
     RouteFamily Family,
     int MaxDurationMs,
-    int MaxProbes);
+    int MaxProbes)
+{
+    /// <summary>When <c>true</c>, caps the path MTU search at the outgoing adapter's MTU.</summary>
+    public bool? LimitToAdapterMtu { get; init; }
+
+    /// <summary>When <c>true</c>, probes the effective maximum payload first.</summary>
+    public bool? StartWithMaxPayload { get; init; }
+}
 
 public sealed record PathpingElevationRequest(
     string Target,

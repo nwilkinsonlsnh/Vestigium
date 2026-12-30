@@ -5,8 +5,13 @@ using static Vestigium.Helpers.Network.CrossPlatform.Tests.PR15PlatformAndIcmpTe
 
 namespace Vestigium.Helpers.Network.CrossPlatform.Tests;
 
-public sealed class PR15AdaptersActionsElevationTests
+[Collection(SharedNetworkStateCollection.Name)]
+public sealed class PR15AdaptersActionsElevationTests : IDisposable
 {
+    private readonly SharedNetworkStateSnapshot _sharedState = new();
+
+    public void Dispose() => _sharedState.RestoreAndVerify();
+
     private static string FindNetworkCsproj()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -33,7 +38,7 @@ public sealed class PR15AdaptersActionsElevationTests
     public void PR15_U46_Project_file_is_2_2_0_and_MIT()
     {
         var xml = File.ReadAllText(FindNetworkCsproj());
-        Assert.Contains("<Version>2.2.0</Version>", xml);
+        Assert.Contains("<Version>2.3.0</Version>", xml);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", xml);
     }
 
