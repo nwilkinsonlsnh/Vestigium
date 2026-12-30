@@ -36,6 +36,9 @@ jobs:
       - name: Run Cross-Platform Network Tests
         run: dotnet test Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests/Vestigium.Helpers.Network.CrossPlatform.Tests.csproj --configuration Release --verbosity normal
 
+      - name: Run Elevated Network Helper Tests
+        run: dotnet test Tests/Helpers/Network/Vestigium.Helpers.Network.Elevated.Tests/Vestigium.Helpers.Network.Elevated.Tests.csproj --configuration Release --verbosity normal
+
       - name: Run Existing Windows Network Tests
         if: runner.os == 'Windows'
         run: dotnet test Tests/Helpers/Network/Vestigium.Helpers.Network.Tests/Vestigium.Helpers.Network.Tests.csproj --configuration Release --verbosity normal

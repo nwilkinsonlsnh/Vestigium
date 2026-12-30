@@ -1,0 +1,55 @@
+# Vestigium.Helpers.Network.Elevated — Design Specification
+
+**Application:** Vestigium.Helpers.Network.Elevated
+**Document ID:** VEST-HLP-NETWORK-ELEVATED-DES-001
+**Version:** 1a
+**Status:** Active — PR01
+**Date:** 30 December 2026
+**Target:** .NET 10 LTS / `net10.0`
+**Companions:** `Requirements-Rev1a.md`
+
+---
+
+## 1. Architecture
+
+```
+Host App (unprivileged)
+  └─ NetworkHelper ──► NetworkElevation.Current (ElevatedNetworkProvider)
+                             │  Length-prefixed JSON frames (64 KiB max req)
+                             │  Windows: ACL-locked Named Pipe (SID + PID)
+                             │  Linux/macOS: 0700 dir / 0600 Unix Socket (PEERCRED)
+                             ▼
+             Vestigium.Helpers.Network.Elevated.Host (elevated)
+               └─ ElevationHostServer ─► RequestValidator ─► OperationDispatcher
+                                                                 ├─ Vestigium.Helpers.Network
+                                                                 └─ MacDhcpCommand (/usr/sbin/ipconfig)
+```
+
+---
+
+## 2. Key Components
+
+| File | Responsibility |
+|---|---|
+| `ElevationTypes.cs` | Public options (`ElevationOptions`), enums (`ElevationMethod`, `ElevationSessionKind`, `ElevationStartStatus`, `ElevationSessionEndedReason`), result records, and `IElevationLauncher`. |
+| `ElevationFrame.cs` | Protocol version 1, 4-byte LE length-prefixed UTF-8 JSON frame codec, 64 KiB request limit, message DTOs. |
+| `RequestValidator.cs` | Fixed 11-operation allow-list, socket-only subset for `setcap`, and per-request bounds/format/interface checks. |
+| `OperationDispatcher.cs` | Dispatches validated requests to `Vestigium.Helpers.Network` and `MacDhcpCommand`, forwarding `IcmpTraceHop` and `PathpingHop` progress frames. |
+| `MacDhcpCommand.cs` | Fixed `/usr/sbin/ipconfig set <iface> NONE|DHCP` invocation on macOS with `UseShellExecute=false` and system-verified interface name. |
+| `HelperLocator.cs` | Resolves `elevated/<rid>/` (or root-owned `SetcapHelperDirectory`) and restores the Unix execute bit when missing. |
+| `PeerCheck.cs` | Windows pipe PID P/Invokes, Linux `SO_PEERCRED`, macOS `LOCAL_PEERCRED`/`LOCAL_PEERPID`, Unix `setsid()`, and Linux `statx` root-ownership check. |
+| `WindowsPipeChannel.cs` | Single-instance `FirstPipeInstance` named pipe server with launching-user SID allow + `NetworkSid` deny, and `Identification` client. |
+| `UnixSocketChannel.cs` | Client-hosted `0700` dir / `0600` Unix domain socket listener with peer verification and automatic directory cleanup. |
+| `WindowsLauncher.cs` | Starts helper with `UseShellExecute=true`, `Verb="runas"`, hidden window; maps `ERROR_CANCELLED` (1223) to `Declined`. |
+| `UnixLauncher.cs` | Starts helper with `/usr/bin/sudo --`, `/usr/bin/pkexec`, or direct `setcap` execution, with fallback to the running `dotnet` host when `.NET` is user-local (e.g. `~/.dotnet`) and `sudo` resets `DOTNET_ROOT`. |
+| `ElevationHostServer.cs` | Constant-time token + version + PID handshake, `setsid()` detach on Unix, 4-request concurrency cap, `Cancel`, `Shutdown`, idle timeout monitor, and client PID liveness monitor. |
+| `ElevatedNetworkProvider.cs` | `INetworkElevationProvider` implementation owning interactive and one-command sessions, already-elevated in-process mode, frame multiplexing, and `SessionEnded` notifications. |
+| `Host/Program.cs` | Helper entry point parsing launch arguments, connecting/accepting the peer-verified channel, and running `ElevationHostServer`. |
+
+---
+
+## 3. Packaging & Publishing
+
+- `PackElevatedHost` target in `Vestigium.Helpers.Network.Elevated.csproj` restores and publishes the host framework-dependently for all 6 RIDs with `<DebugType>embedded</DebugType>` and excludes `.pdb` files.
+- `build/Vestigium.Helpers.Network.Elevated.targets` is packed in both `build/` and `buildTransitive/` and copies `tools/<rid>/` (single RID when `RuntimeIdentifier` is set, all 6 when portable) to `elevated/<rid>/` on build and publish.
+- `.github/workflows/publish-nuget.yml` includes the vNugetPub `Check symbols` step so symbol packages are validated before push.

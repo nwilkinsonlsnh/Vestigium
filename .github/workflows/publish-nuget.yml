@@ -161,6 +161,159 @@ jobs:
           }
           $order | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'order.txt')
 
+      # NuGet.org rejects a .snupkg when a .pdb does not match every .dll and .exe of the same name. Those .pdb files are removed.
+      - name: Check symbols
+        if: inputs.push_symbols
+        continue-on-error: true
+        run: |
+          function Get-EntryPath($entry) { $entry.FullName.Replace('\', '/') }
+          function Get-EntryStem([string] $path) { $path.Substring(0, $path.Length - [IO.Path]::GetExtension($path).Length) }
+          function Read-EntryBytes($entry) {
+            $stream = $entry.Open()
+            $memory = [IO.MemoryStream]::new()
+            try { $stream.CopyTo($memory) } finally { $stream.Dispose() }
+            return , $memory.ToArray()
+          }
+          function Find-PdbId([byte[]] $pdb) {
+            $at = 16 + [BitConverter]::ToInt32($pdb, 12) + 2
+            $count = [BitConverter]::ToUInt16($pdb, $at)
+            $at += 2
+            for ($i = 0; $i -lt $count; $i++) {
+              $offset = [BitConverter]::ToInt32($pdb, $at)
+              $at += 8
+              $end = [Array]::IndexOf($pdb, [byte] 0, $at)
+              if ($end -lt 0) { return -1 }
+              if ([Text.Encoding]::ASCII.GetString($pdb, $at, $end - $at) -ceq '#Pdb') {
+                if ($offset -ge 0 -and $offset -le $pdb.Length - 20) { return $offset }
+                return -1
+              }
+              $at = ($end + 4) -band -4
+            }
+            return -1
+          }
+          function Get-BinaryProblem([byte[]] $image, [string] $name, [guid] $guid, [uint32] $stamp, [byte[]] $zeroed) {
+            $reader = $null
+            try {
+              $reader = [System.Reflection.PortableExecutable.PEReader]::new([Collections.Immutable.ImmutableArray]::Create[byte]($image))
+              $entries = @($reader.ReadDebugDirectory())
+              if (@($entries | Where-Object { "$($_.Type)" -eq 'EmbeddedPortablePdb' }).Count -gt 0) {
+                return "$name has an embedded PDB, so this separate .pdb is not used"
+              }
+              # 0x504D marks a reference to a portable PDB.
+              $codeView = @($entries | Where-Object { "$($_.Type)" -eq 'CodeView' -and $_.MinorVersion -eq 0x504D })
+              if ($codeView.Count -eq 0) {
+                return "$name has the same name but no portable PDB reference (usually the native apphost .exe next to the .dll)"
+              }
+              if ($reader.ReadCodeViewDebugDirectoryData($codeView[0]).Guid -ne $guid -or $codeView[0].Stamp -ne $stamp) {
+                return "$name was built with a different .pdb (PDB id mismatch)"
+              }
+              foreach ($entry in @($entries | Where-Object { "$($_.Type)" -eq 'PdbChecksum' })) {
+                $checksum = $reader.ReadPdbChecksumDebugDirectoryData($entry)
+                $algorithm = [Security.Cryptography.HashAlgorithmName]::new($checksum.AlgorithmName.ToUpperInvariant())
+                try { $hash = [Security.Cryptography.CryptographicOperations]::HashData($algorithm, $zeroed) } catch { continue }
+                if ([Convert]::ToHexString($hash) -eq [Convert]::ToHexString([byte[]] @($checksum.Checksum))) { return $null }
+              }
+              return "checksum does not match $name"
+            }
+            catch {
+              return "$name cannot be read: $($_.Exception.Message)"
+            }
+            finally {
+              if ($reader) { $reader.Dispose() }
+            }
+          }
+          function Get-PdbProblems($pdb, $binaries) {
+            $path = Get-EntryPath $pdb
+            $sameName = @($binaries[(Get-EntryStem $path)] | Where-Object { $_ } | Sort-Object { Get-EntryPath $_ })
+            if ($sameName.Count -eq 0) { return 'no .dll or .exe with the same name in the same folder of the .nupkg' }
+            $data = Read-EntryBytes $pdb
+            if ($data.Length -lt 4 -or [Text.Encoding]::ASCII.GetString($data, 0, 4) -cne 'BSJB') {
+              return 'not a portable PDB (set <DebugType>portable</DebugType>)'
+            }
+            try { $offset = Find-PdbId $data } catch { $offset = -1 }
+            if ($offset -lt 0) { return 'the portable PDB cannot be read' }
+            $id = [byte[]]::new(16)
+            [Array]::Copy($data, $offset, $id, 0, 16)
+            $guid = [guid]::new($id)
+            $stamp = [BitConverter]::ToUInt32($data, $offset + 16)
+            # The checksum is computed with the id set to zero.
+            [Array]::Clear($data, $offset, 20)
+            foreach ($binary in $sameName) {
+              $problem = Get-BinaryProblem (Read-EntryBytes $binary) (Get-EntryPath $binary) $guid $stamp $data
+              if ($problem) { $problem }
+            }
+          }
+
+          $packages = Join-Path $env:RUNNER_TEMP 'packages'
+          foreach ($name in @(Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'order.txt'))) {
+            $package = Join-Path $packages $name
+            $symbols = [IO.Path]::ChangeExtension($package, '.snupkg')
+            if (-not (Test-Path -LiteralPath $symbols)) { continue }
+            $temporary = "$symbols.tmp"
+            try {
+              $rejected = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+              $symbolZip = [IO.Compression.ZipFile]::OpenRead($symbols)
+              try {
+                $pdbs = @($symbolZip.Entries | Where-Object { [IO.Path]::GetExtension((Get-EntryPath $_)) -ieq '.pdb' })
+                if ($pdbs.Count -eq 0) { continue }
+                $packageZip = [IO.Compression.ZipFile]::OpenRead($package)
+                try {
+                  # Keys of a PowerShell table ignore case.
+                  $binaries = @{}
+                  foreach ($entry in $packageZip.Entries) {
+                    $path = Get-EntryPath $entry
+                    if ([IO.Path]::GetExtension($path) -in '.dll', '.exe') {
+                      $stem = Get-EntryStem $path
+                      if (-not $binaries.ContainsKey($stem)) { $binaries[$stem] = [Collections.Generic.List[object]]::new() }
+                      $binaries[$stem].Add($entry)
+                    }
+                  }
+                  foreach ($pdb in $pdbs) {
+                    foreach ($problem in @(Get-PdbProblems $pdb $binaries)) {
+                      Write-Output "::warning::Symbols of $name  $(Get-EntryPath $pdb): $problem"
+                      [void] $rejected.Add($pdb.FullName)
+                    }
+                  }
+                }
+                finally { $packageZip.Dispose() }
+
+                if ($rejected.Count -gt 0 -and $rejected.Count -lt $pdbs.Count) {
+                  $copy = [IO.Compression.ZipFile]::Open($temporary, [IO.Compression.ZipArchiveMode]::Create)
+                  try {
+                    foreach ($entry in $symbolZip.Entries) {
+                      if ($rejected.Contains($entry.FullName)) { continue }
+                      $target = $copy.CreateEntry($entry.FullName)
+                      $target.LastWriteTime = $entry.LastWriteTime
+                      $from = $entry.Open()
+                      $to = $target.Open()
+                      try { $from.CopyTo($to) } finally { $from.Dispose(); $to.Dispose() }
+                    }
+                  }
+                  finally { $copy.Dispose() }
+                }
+              }
+              finally { $symbolZip.Dispose() }
+
+              if ($rejected.Count -eq 0) {
+                Write-Output "Symbols of $name are valid ($($pdbs.Count) .pdb)."
+              }
+              elseif ($rejected.Count -eq $pdbs.Count) {
+                Remove-Item -LiteralPath $symbols
+                Write-Output "::warning::Symbols of $name  no usable .pdb is left, so the .snupkg was removed."
+              }
+              else {
+                [IO.File]::Move($temporary, $symbols, $true)
+                Write-Output "::warning::Symbols of $name  removed $($rejected.Count) .pdb from the .snupkg."
+              }
+            }
+            catch {
+              # Missing symbols do not fail the run.
+              if (Test-Path -LiteralPath $temporary) { Remove-Item -LiteralPath $temporary -ErrorAction SilentlyContinue }
+              Write-Output "::warning::The symbols of $name could not be checked: $($_.Exception.Message)"
+            }
+          }
+          exit 0
+
       # The key is valid for one hour, so the sign-in comes after the pack.
       - name: Sign in to NuGet.org
         id: login

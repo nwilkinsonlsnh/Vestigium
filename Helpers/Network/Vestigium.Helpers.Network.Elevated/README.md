@@ -1,0 +1,68 @@
+# Vestigium.Helpers.Network.Elevated
+
+Cross-platform elevated network helper for `Vestigium.Helpers.Network`.
+
+Runs only the fixed allow-list of privileged network operations in a short-lived elevated helper process (`Vestigium.Helpers.Network.Elevated.Host`) while keeping the host application unprivileged.
+
+## Quick Start
+
+```csharp
+using Vestigium.Helpers.Network;
+using Vestigium.Helpers.Network.Elevated;
+
+await using var provider = new ElevatedNetworkProvider(new ElevationOptions
+{
+    Method = ElevationMethod.Auto,
+    IdleTimeout = TimeSpan.FromMinutes(5)
+});
+
+using var registration = NetworkElevation.Attach(provider);
+
+var start = await provider.StartAsync(ElevationSessionKind.Interactive);
+if (!start.Succeeded)
+{
+    Console.WriteLine($"Elevation did not start: {start.Status} ({start.Reason})");
+    return;
+}
+
+// NetworkHelper calls now route privileged operations through the helper.
+var connections = NetworkHelper.GetConnections();
+
+await provider.StopAsync();
+```
+
+For a single command (`vestigium --enable <tool> ...`), pass `ElevationSessionKind.OneCommand`; the helper exits as soon as that command completes.
+
+## Allow-Listed Operations
+
+| Operation | Description |
+|---|---|
+| `IcmpEcho` | Raw ICMP echo (vPing) |
+| `Trace` | ICMP/UDP/TCP traceroute (vTrace) |
+| `PathMtu` | Path MTU discovery (vTrace `--mtu`) |
+| `Pathping` | Combined trace + per-hop loss/latency (vPathPing) |
+| `GetConnections` | Active TCP/UDP connections with process owners (vNetstat) |
+| `ProbeNeighbor` | ARP/NDP neighbor probe when access is refused (vArp) |
+| `ReleaseDhcp` | Release DHCP lease for an existing interface (vIpConfig `/release`) |
+| `RenewDhcp` | Renew DHCP lease for an existing interface (vIpConfig `/renew`) |
+| `FlushDnsCache` | Flush OS DNS resolver cache (vIpConfig `/flushdns`) |
+| `GetDnsCache` | Read DNS cache where elevated access is required, e.g. Linux systemd-resolved (vIpConfig `/displaydns`) |
+| `RegisterDns` | Dynamic DNS registration (vIpConfig `/registerdns`) |
+
+Route changes, arbitrary commands, file paths, and scripts are never accepted.
+
+## Per-System Elevation
+
+- **Windows**: Starts the windowless helper with `UseShellExecute = true` and `Verb = "runas"` (`requireAdministrator` manifest), triggering UAC. Communicates over a single-instance named pipe whose ACL allows only the launching user's SID and denies network logons, with PID verification on both sides.
+- **Linux**: Starts the helper with `/usr/bin/sudo -- <helper> ...` (or `/usr/bin/pkexec` when `ElevationMethod.Pkexec` is selected). Optionally, an administrator may install the helper in a root-owned directory with `sudo setcap cap_net_raw,cap_net_admin+ep <helper>` and configure `ElevationOptions.SetcapHelperDirectory` for promptless socket operations (operations requiring root such as D-Bus actions or other users' process owners report that `sudo` is needed).
+- **macOS**: Starts the helper with `/usr/bin/sudo -- <helper> ...`. DHCP release and renewal run `/usr/sbin/ipconfig set <interface> NONE` or `DHCP` with no shell and a verified interface name.
+
+## Security & Lifetime
+
+- **IPC**: Length-prefixed JSON frames (64 KiB max request), one-time 256-bit random token and protocol version check on `Hello`, peer credential verification (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED`/`LOCAL_PEERPID` on macOS, named pipe PID + SID ACL on Windows), and `0700` directory / `0600` socket permissions on Unix.
+- **Lifetime**: The helper exits on `StopAsync` (`Shutdown`), on client process exit, after 5 idle minutes in an interactive session, or immediately after a one-command session finishes.
+- **Packaging**: Ships six framework-dependent RID helper builds (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) under `tools/<rid>/` with embedded debug symbols. Consuming projects automatically copy the needed RID(s) to `elevated/<rid>/`.
+
+## License
+
+MIT — see `LICENSE.md` in the repository root.

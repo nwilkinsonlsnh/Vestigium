@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <_VestigiumElevatedToolsRoot>$(MSBuildThisFileDirectory)..\tools\</_VestigiumElevatedToolsRoot>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(RuntimeIdentifier)' != '' and Exists('$(_VestigiumElevatedToolsRoot)$(RuntimeIdentifier)\')">
+    <None Include="$(_VestigiumElevatedToolsRoot)$(RuntimeIdentifier)\**\*"
+          Link="elevated\$(RuntimeIdentifier)\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Visible="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(RuntimeIdentifier)' == '' and Exists('$(_VestigiumElevatedToolsRoot)')">
+    <None Include="$(_VestigiumElevatedToolsRoot)**\*"
+          Link="elevated\%(RecursiveDir)%(Filename)%(Extension)"
+          CopyToOutputDirectory="PreserveNewest"
+          CopyToPublishDirectory="PreserveNewest"
+          Visible="false" />
+  </ItemGroup>
+</Project>

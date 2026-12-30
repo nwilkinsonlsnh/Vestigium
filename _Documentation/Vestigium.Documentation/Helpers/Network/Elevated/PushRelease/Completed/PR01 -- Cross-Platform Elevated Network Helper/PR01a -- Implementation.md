@@ -82,6 +82,12 @@ See `PR01b -- TestSuite.md`.
 
 ---
 
+## 7a. Publishing Workflow
+
+- Updated `.github/workflows/publish-nuget.yml` to include the vNugetPub `Check symbols` step (matching `Vestigium.Suite`), keeping Vestigium's existing inputs.
+
+---
+
 ## 8. Out of scope
 
 As section 7 of `PR01 -- Requirements.md`.
@@ -94,3 +100,4 @@ As section 7 of `PR01 -- Requirements.md`.
 |---|---|---|---|
 | 1 | 29 Dec 2026 | Nathaniel Wilkinson | Initial draft of the PR01 implementation. |
 | 2 | 29 Dec 2026 | Nathaniel Wilkinson | Described the session lifetimes of the least-privilege model. |
+| 3 | 30 Dec 2026 | Vestigium | Recorded the `.github/workflows/publish-nuget.yml` Check symbols step update. |

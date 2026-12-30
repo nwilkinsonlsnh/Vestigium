@@ -46,6 +46,8 @@
     <Project Path="Helpers/LogParser/Vestigium.Helpers.LogParser/Vestigium.Helpers.LogParser.csproj" />
   </Folder>
   <Folder Name="/Helpers/Network/">
+    <Project Path="Helpers/Network/Vestigium.Helpers.Network.Elevated.Host/Vestigium.Helpers.Network.Elevated.Host.csproj" />
+    <Project Path="Helpers/Network/Vestigium.Helpers.Network.Elevated/Vestigium.Helpers.Network.Elevated.csproj" />
     <Project Path="Helpers/Network/Vestigium.Helpers.Network.RawSocket/Vestigium.Helpers.Network.RawSocket.csproj" />
     <Project Path="Helpers/Network/Vestigium.Helpers.Network/Vestigium.Helpers.Network.csproj" />
   </Folder>
@@ -124,6 +126,7 @@
     <Project Path="Tests/Helpers/LogParser/Vestigium.Helpers.LogParser.Tests/Vestigium.Helpers.LogParser.Tests.csproj" />
   </Folder>
   <Folder Name="/Tests/Helpers/Network/">
+    <Project Path="Tests/Helpers/Network/Vestigium.Helpers.Network.Elevated.Tests/Vestigium.Helpers.Network.Elevated.Tests.csproj" />
     <Project Path="Tests/Helpers/Network/Vestigium.Helpers.Network.RawSocket.Tests/Vestigium.Helpers.Network.RawSocket.Tests.csproj" />
     <Project Path="Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests/Vestigium.Helpers.Network.CrossPlatform.Tests.csproj" />
     <Project Path="Tests/Helpers/Network/Vestigium.Helpers.Network.Tests/Vestigium.Helpers.Network.Tests.csproj" />
