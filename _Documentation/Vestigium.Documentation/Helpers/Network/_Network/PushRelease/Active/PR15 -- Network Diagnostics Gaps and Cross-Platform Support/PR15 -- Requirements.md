@@ -204,10 +204,10 @@ These actions change or inspect system state. They amend locked decision 12, whi
 
 | ID | Requirement |
 |---|---|
-| R-69 | `NetworkHelper.ReleaseDhcpAsync(adapter, CancellationToken)` releases the IPv4 DHCP lease of one adapter. Windows uses `IpReleaseAddress`. On Linux, NetworkManager `Device.Disconnect` deactivates the connection, and for systemd-networkd the link is taken down through rtnetlink. macOS has no public API, so the library returns `NotSupported` in-process and the elevated helper supplies the fixed system command (Q-09). |
+| R-69 | `NetworkHelper.ReleaseDhcpAsync(adapter, CancellationToken)` releases the IPv4 DHCP lease of one adapter. Windows uses `IpReleaseAddress`. On Linux, NetworkManager `Device.Disconnect` deactivates the connection, and for systemd-networkd the link is taken down through rtnetlink. macOS has no public API, so the library returns `NotSupported` in-process and the elevation provider supplies the fixed system command `/usr/sbin/ipconfig set <interface> NONE`, run by the elevated helper or in-process when the process is already root, with no shell and a validated interface name (Q-09). |
 | R-70 | `NetworkHelper.RenewDhcpAsync(adapter, CancellationToken)` renews the IPv4 DHCP lease of one adapter. Windows uses `IpRenewAddress`. systemd-networkd uses `Link.Renew`, bringing a released link back up first. NetworkManager activates the adapter's connection again with `ActivateConnection`. macOS uses `SCNetworkInterfaceForceConfigurationRefresh`. An adapter without DHCP is `NotApplicable`. |
 | R-71 | `NetworkHelper.FlushDnsCacheAsync(CancellationToken)` clears the system DNS cache. Windows uses `MSFT_DNSClientCache.Clear`. Linux uses `org.freedesktop.resolve1.Manager.FlushCaches`. macOS sends `SIGHUP` to `mDNSResponder`. |
-| R-72 | `NetworkHelper.GetDnsCacheAsync(CancellationToken)` returns `DnsCacheEntry` rows with name, type, TTL and data. Windows reads `MSFT_DNSClientCache`. Linux with systemd-resolved 254 or later uses the `io.systemd.Resolve.Monitor.DumpCache` varlink call. Older systemd-resolved and macOS return `NotSupported` with the reason. |
+| R-72 | `NetworkHelper.GetDnsCacheAsync(CancellationToken)` returns `DnsCacheEntry` rows with name, type, TTL and data. Windows reads `MSFT_DNSClientCache`. Linux with systemd-resolved 254 or later uses the `io.systemd.Resolve.Monitor.DumpCache` varlink call, which requires administrator authentication through polkit action `org.freedesktop.resolve1.dump-cache` and otherwise reports `NeedsElevation`. Windows reads the cache without administrator rights. Older systemd-resolved and macOS return `NotSupported` with the reason. |
 | R-73 | `NetworkHelper.RegisterDnsAsync(CancellationToken)` refreshes the computer's dynamic DNS registrations. Windows uses `MSFT_DNSClient.Register`. Linux and macOS return `NotSupported` with the reason. |
 | R-74 | A Linux system without systemd-resolved, or an adapter managed by neither NetworkManager nor systemd-networkd, returns `NotSupported` naming the missing service. `NetworkHelper.GetActionSupport()` reports, without rights, which of these actions the running system supports, including those an attached provider supplies. |
 
@@ -216,11 +216,11 @@ These actions change or inspect system state. They amend locked decision 12, whi
 | ID | Requirement |
 |---|---|
 | R-75 | `NetworkHelper.IsElevated` says whether the current process has an elevated administrator token on Windows or effective user ID 0 on Linux and macOS. |
-| R-76 | `INetworkElevationProvider` is the plug-in point for an elevated helper. `NetworkElevation.Attach(provider)` installs it for the process, and the returned handle removes it. `Vestigium.Helpers.Network.Elevated` implements it and references this library. This library does not reference that package, so there is no circular dependency (Q-10). |
+| R-76 | `INetworkElevationProvider` is the plug-in point for an elevated helper. Its consumers in this release are the Vestigium console, where `enable` starts the helper for privileged operations while the console stays unprivileged, and `vestigium --enable <tool> ...`, which elevates one command. Later GUI applications such as PingIQ, TraceIQ and NicIQ can attach it to elevate one action. `NetworkElevation.Attach(provider)` installs it for the process, and the returned handle removes it. `Vestigium.Helpers.Network.Elevated` implements it and references this library. This library does not reference that package, so there is no circular dependency (Q-10). |
 | R-77 | `NetworkOperation` is the fixed list of operations that can be elevated: `IcmpEcho`, `Trace`, `PathMtu`, `Pathping`, `GetConnections`, `ProbeNeighbor`, `ReleaseDhcp`, `RenewDhcp`, `FlushDnsCache`, `GetDnsCache` and `RegisterDns`. Each has a typed request and result that can be serialized. |
 | R-78 | With a provider attached, an operation that needs rights runs only while the provider is enabled. When it is enabled, the operation runs in-process if `IsElevated` and the library supports it, and otherwise through the provider. The provider reports which operations it can serve, so the helper's macOS DHCP release is used even when the process is already root. When it is disabled, the result is marked `NeedsElevation`, even if the process itself is elevated, so a host can hold privileged work back until the user asks for it. |
 | R-79 | Without a provider, existing callers keep their behavior: the library uses the rights the process has and reports the existing refusal. `NeedsElevation` is an additional `init` flag on the ICMP, trace, path MTU, pathping and neighbor results. |
-| R-80 | The DHCP and DNS cache actions of R-69 to R-73 always count as needing rights. `GetConnections` fills hidden owners through the provider only when it is enabled, and otherwise returns the rows with `OwnerHidden`. A default trace on Linux falls back to UDP when ICMP is refused and elevation is off, and sets `ElevationSuggested`. |
+| R-80 | The DHCP actions and the DNS cache flush and registration of R-69 to R-71 and R-73 always count as needing rights. `GetDnsCache` counts as needing rights only where the system requires them: on Linux it reports `NeedsElevation` when the read is refused, and on Windows it runs without rights (Q-12). `GetConnections` fills hidden owners through the provider only when it is enabled, and otherwise returns the rows with `OwnerHidden`. A default trace on Linux falls back to UDP when ICMP is refused and elevation is off, and sets `ElevationSuggested`. |
 | R-81 | `Vestigium.Helpers.Network.Elevated` and its host are granted `InternalsVisibleTo`, so the helper runs the same internal implementations instead of a copy. |
 
 ### 3.14 Tests and Release
@@ -246,7 +246,8 @@ These actions change or inspect system state. They amend locked decision 12, whi
 | Process owners on macOS | The process ID is available; the name of another user's process may not be. | The ID is shown, the name is left empty and `OwnerHidden` is true. | The names are filled. |
 | Interface pinning on Linux before 5.7 | `SO_BINDTODEVICE` needs `CAP_NET_RAW`. | The socket binds the adapter's address instead. | `SO_BINDTODEVICE` inside an elevated operation. |
 | Neighbor probe | Works without rights. | `NeedsElevation` only if the system refuses access. | The probe runs through the elevation path. |
-| DHCP and DNS cache actions | Need rights. | `NeedsElevation`. | Run through the elevation path. |
+| DHCP release and renew, DNS cache flush and registration | Need rights. | `NeedsElevation`. | Run through the elevation path. |
+| DNS cache listing | Windows needs no rights. Linux with systemd-resolved requires administrator authentication. | Windows returns the rows. Linux reports `NeedsElevation`. | The rows are read through the elevation path. |
 
 ## 4. Decisions
 
@@ -260,9 +261,11 @@ These actions change or inspect system state. They amend locked decision 12, whi
 | Q-06 | 2026-12-29 | Resolved | Design | Hops are streamed through a callback on the job and an `IAsyncEnumerable`. | The callback keeps the final result and is in order. |
 | Q-07 | 2026-12-29 | Decided | User | This slice is PR15. | Slice numbers continue per project, and the living documents record passes up to PR14. |
 | Q-08 | 2026-12-29 | Decided | User | The library gains DHCP release and renew and DNS cache flush, listing and registration. | vIpConfig needs `/release`, `/renew`, `/flushdns`, `/registerdns` and `/displaydns`. |
-| Q-09 | 2026-12-29 | Resolved | Design | macOS DHCP release is done by the elevated helper with a fixed system command. | macOS has no public API, and this library starts no processes. |
+| Q-09 | 2026-12-29 | Resolved | User | macOS DHCP release uses the fixed command `/usr/sbin/ipconfig set <interface> NONE`, and `DHCP` to restore it, run by the helper or in-process when elevated, with no shell and a validated interface name. | Accepted by the user. macOS has no public API, and this library starts no processes. |
 | Q-10 | 2026-12-29 | Resolved | Design | Elevation plugs in through `INetworkElevationProvider`, implemented by `Vestigium.Helpers.Network.Elevated`. | No circular dependency, and callers that need no elevation do not carry the helper. |
 | Q-11 | 2026-12-29 | Resolved | Design | D-Bus is called with `Tmds.DBus.Protocol`, and Windows DNS client calls use the WMI COM interfaces of `root/StandardCimv2`. | Both stay in-process. |
+| Q-12 | 2026-12-29 | Resolved | User | `/displaydns` works in normal mode where the system allows reading the cache without rights. Windows allows it; Linux with systemd-resolved requires administrator authentication. | Chosen by the user. |
+| Q-13 | 2026-12-29 | Resolved | User | Least privilege: the console stays unprivileged, and the elevation provider serves `enable` and `--enable` through the helper of Helpers.Network.Elevated PR01. | Chosen by the user. |
 
 ### 4.1 Compatibility
 
@@ -344,3 +347,4 @@ The documentation is on `documentation/PR15-Helpers-Network-network-diagnostics-
 |---|---|---|---|
 | 1 | 29 Dec 2026 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR15: Network Diagnostics Gaps and Cross-Platform Support. |
 | 2 | 29 Dec 2026 | Nathaniel Wilkinson | Renumbered to PR15. Added the DHCP and DNS cache actions, the elevation interface and the new release order. |
+| 3 | 29 Dec 2026 | Nathaniel Wilkinson | Named the consumers of the elevation provider for the least-privilege model, recorded the accepted macOS DHCP release command, and made the DNS cache listing need rights only where the system requires them. |

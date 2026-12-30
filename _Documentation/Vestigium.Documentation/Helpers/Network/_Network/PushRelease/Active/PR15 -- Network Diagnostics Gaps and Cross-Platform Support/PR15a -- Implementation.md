@@ -2,7 +2,7 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR15-IMP
-**Version:** 2
+**Version:** 3
 **Status:** Draft
 **Date:** 29 December 2026
 **Companions:** `PR15 -- Requirements.md`, `PR15b -- TestSuite.md`, `PR15c -- Documentation.md`
@@ -126,7 +126,8 @@ The parts are the same as in section 8 of `PR15 -- Requirements.md`.
 ## 11. Elevation (PR15.11)
 
 - `NetworkElevation.cs` holds `INetworkElevationProvider`, `NetworkOperation` and the attach point.
-- Each listed operation asks `NetworkElevation.Route` before it runs.
+- Each listed operation asks `NetworkElevation.Route` before it runs. `GetDnsCache` asks only when the system refuses the read without rights.
+- The provider is attached by the Vestigium console for `enable` and `--enable`, and the console process stays unprivileged.
 - Requests carry plain values. Callbacks such as `OnHop` stay on the caller's side and are fed by the provider's progress messages.
 
 ---
@@ -149,3 +150,4 @@ As section 7 of `PR15 -- Requirements.md`.
 |---|---|---|---|
 | 1 | 29 Dec 2026 | Nathaniel Wilkinson | Initial draft of the PR15 implementation. |
 | 2 | 29 Dec 2026 | Nathaniel Wilkinson | Renumbered to PR15 and added the actions and elevation parts. |
+| 3 | 29 Dec 2026 | Nathaniel Wilkinson | Noted the DNS cache listing rule and the consumers of the elevation provider. |

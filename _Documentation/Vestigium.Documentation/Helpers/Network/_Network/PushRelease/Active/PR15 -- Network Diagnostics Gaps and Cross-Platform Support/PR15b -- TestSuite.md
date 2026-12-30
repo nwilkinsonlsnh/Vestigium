@@ -2,7 +2,7 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR15-TEST
-**Version:** 2
+**Version:** 3
 **Status:** Draft
 **Date:** 29 December 2026
 **Companions:** `PR15 -- Requirements.md`, `PR15a -- Implementation.md`, `PR15c -- Documentation.md`
@@ -79,6 +79,7 @@ A case marked with a platform runs only there and is skipped elsewhere. Fixture 
 | U-47 | R-68 | NetworkManager, networkd and macOS DHCP fixtures. | DHCP server and lease times filled. | All |
 | U-48 | R-69, R-70 | Release and renew against a fake platform; an adapter without DHCP. | The right call; `NotApplicable`. | All |
 | U-49 | R-71 to R-73 | DNS cache fixtures and the support of each system. | Rows parsed; unsupported actions are `NotSupported` with a reason. | All |
+| U-54 | R-72, R-80 | `GetDnsCache` with a provider attached and disabled, on Windows and with a refused Linux read. | Windows returns the rows; the refused Linux read is `NeedsElevation`. | All |
 | U-50 | R-74 | `GetActionSupport`. | Matches the running system. | All |
 | U-51 | R-75 to R-79 | A fake provider, disabled and enabled; no provider. | `NeedsElevation`; the provider is called; old behavior without a provider. | All |
 | U-52 | R-80 | Hidden owners and a refused default trace with elevation off. | `OwnerHidden`; UDP fallback with `ElevationSuggested`. | All |
@@ -117,3 +118,4 @@ A case marked with a platform runs only there and is skipped elsewhere. Fixture 
 |---|---|---|---|
 | 1 | 29 Dec 2026 | Nathaniel Wilkinson | Initial draft of the PR15 test cases. |
 | 2 | 29 Dec 2026 | Nathaniel Wilkinson | Renumbered to PR15 and added action and elevation cases. |
+| 3 | 29 Dec 2026 | Nathaniel Wilkinson | Added the DNS cache listing privilege case. |
