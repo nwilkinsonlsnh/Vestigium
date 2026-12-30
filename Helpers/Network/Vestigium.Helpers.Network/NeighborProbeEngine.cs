@@ -21,7 +21,7 @@ internal static class NeighborProbeEngine
         if (!IPAddress.TryParse(text, out var ip))
         {
             HelperLog.Reject(HelperLog.AppIds.Network, HelperLog.Subcategories.Neighbor, nameof(ProbeAsync), "address unparsable");
-            throw new ArgumentException("Address must be an IPv4 or IPv6 address.", nameof(address));
+            throw new ArgumentException("Address must be a single IPv4 or IPv6 address.", nameof(address));
         }
 
         var o = options ?? new NeighborProbeOptions();

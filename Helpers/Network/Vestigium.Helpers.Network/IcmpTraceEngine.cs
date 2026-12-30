@@ -17,8 +17,10 @@ internal static class IcmpTraceEngine
         var host = HelperGuard.NotBlank(target, nameof(target)).Trim();
         var o = (options ?? new IcmpTraceOptions()).Clone();
         Guard(o);
+        TraceResolve.Guard(o.Family);
+        TraceResolve.GuardLiteral(host, o.Family);
         var jobId = "trace-" + HelperLog.NewId();
-        return new NetworkJob<IcmpTraceResult>(jobId, "trace", (token, progress) => RunAsync(jobId, host, o, token, progress));
+        return new NetworkJob<IcmpTraceResult>(jobId, "icmpTrace", (token, progress) => RunAsync(jobId, host, o, token, progress));
     }
 
     public static async IAsyncEnumerable<IcmpTraceHop> StreamAsync(
@@ -607,7 +609,7 @@ internal static class IcmpTraceEngine
         }
         catch (Exception ex) when (ex is SocketException or ArgumentException)
         {
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Failed, null, 0, ex.Message);
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Failed, null, 0, "unresolved");
         }
         return await TcpProbeCoreAsync(ip, port, timeoutMs, ttl, probe, interfaceIndex, sourceAddress, token).ConfigureAwait(false);
     }
@@ -622,9 +624,9 @@ internal static class IcmpTraceEngine
         {
             ip = await IcmpTransportFactory.ResolveTargetAsync(target, RouteFamily.All, null, token).ConfigureAwait(false);
         }
-        catch (SocketException ex)
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
         {
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.Failed, null, 0, ex.Message);
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Udp, IcmpEchoStatus.Failed, null, 0, "unresolved");
         }
         return await UdpProbeCoreAsync(ip, timeoutMs, ttl, probe, 0, null, token).ConfigureAwait(false);
     }
@@ -636,9 +638,9 @@ internal static class IcmpTraceEngine
         {
             ip = await IcmpTransportFactory.ResolveTargetAsync(target, RouteFamily.All, null, token).ConfigureAwait(false);
         }
-        catch (SocketException ex)
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
         {
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Failed, null, 0, ex.Message);
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Tcp, IcmpEchoStatus.Failed, null, 0, "unresolved");
         }
         return await TcpProbeCoreAsync(ip, port, timeoutMs, ttl, probe, 0, null, token).ConfigureAwait(false);
     }
@@ -650,9 +652,9 @@ internal static class IcmpTraceEngine
         {
             ip = await IcmpTransportFactory.ResolveTargetAsync(target, RouteFamily.All, null, token).ConfigureAwait(false);
         }
-        catch (SocketException ex)
+        catch (Exception ex) when (ex is SocketException or ArgumentException)
         {
-            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Icmp, IcmpEchoStatus.Failed, null, 0, ex.Message);
+            return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Icmp, IcmpEchoStatus.Failed, null, 0, "unresolved");
         }
         return await IcmpProbeCoreAsync(ip, buffer, timeoutMs, ttl, probe, 0, null, token).ConfigureAwait(false);
     }

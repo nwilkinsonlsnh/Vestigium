@@ -181,7 +181,7 @@ internal static class IcmpEchoEngine
                 progress?.Report(new NetworkProgress
                 {
                     JobId = jobId,
-                    Phase = "Running",
+                    Phase = "Echo",
                     Sent = sequence,
                     Received = replies.Count(r => r.Status == IcmpEchoStatus.Success),
                     Sequence = sequence,

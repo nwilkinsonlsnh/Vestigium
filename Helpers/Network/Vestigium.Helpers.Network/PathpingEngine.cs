@@ -12,7 +12,9 @@ internal static class PathpingEngine
         var o = options ?? new PathpingOptions();
         Guard(o);
         EgressBind.Validate(o.InterfaceIndex, o.SourceAddress);
-        var jobId = "pp-" + HelperLog.NewId();
+        TraceResolve.Guard(o.Family);
+        TraceResolve.GuardLiteral(host, o.Family);
+        var jobId = "pathping-" + HelperLog.NewId();
         return new NetworkJob<PathpingResult>(jobId, "pathping", (token, progress) => RunAsync(jobId, host, o, token, progress));
     }
 
@@ -70,6 +72,14 @@ internal static class PathpingEngine
         var targetIp = walk.ResolvedAddress is not null && IPAddress.TryParse(walk.ResolvedAddress, out var parsed)
             ? parsed
             : null;
+        progress?.Report(new NetworkProgress
+        {
+            JobId = jobId,
+            Phase = "Walk",
+            Sent = walk.HopCount,
+            Received = walk.Hops.Count(h => h.Address is not null),
+            LastStatus = protocol.ToString()
+        });
 
         foreach (var hop in walk.Hops)
         {

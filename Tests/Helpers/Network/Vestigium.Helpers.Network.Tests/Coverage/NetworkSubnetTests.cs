@@ -103,7 +103,8 @@ public sealed class NetworkSubnetTests
     {
         var block = NetworkHelper.DescribePrefix("2001:db8::/32");
         Assert.Null(block.Broadcast);
-        Assert.Null(block.SubnetMask);
+        // PR15 R-14: IPv6 SubnetMask is filled in IPv6 notation.
+        Assert.Equal("ffff:ffff::", block.SubnetMask);
         Assert.Equal(TraditionalClass.None, block.TraditionalClass);
         Assert.Equal(IPAddress.Parse("2001:db8::"), IPAddress.Parse(block.Network));
         Assert.Equal(IPAddress.Parse("2001:db8::"), IPAddress.Parse(block.FirstUsable!));

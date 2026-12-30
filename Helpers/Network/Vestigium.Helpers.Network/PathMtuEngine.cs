@@ -186,7 +186,7 @@ internal static class PathMtuEngine
                 progress?.Report(new NetworkProgress
                 {
                     JobId = jobId,
-                    Phase = "PathMtu",
+                    Phase = "Pmtu",
                     Sequence = seq,
                     Sent = seq,
                     Received = passed ? 1 : 0,

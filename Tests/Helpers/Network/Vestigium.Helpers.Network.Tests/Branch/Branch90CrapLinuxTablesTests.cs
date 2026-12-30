@@ -54,7 +54,8 @@ public sealed class Branch90CrapLinuxTablesTests : IDisposable
 
         Assert.Equal("Reachable", NetworkLinuxTables.NeighborState(0x02));
         Assert.Equal("Permanent", NetworkLinuxTables.NeighborState(0x04));
-        Assert.Equal("Failed", NetworkLinuxTables.NeighborState(0x08));
+        // PR15 R-54, R-57: neighbor states use one format on every system; NUD_FAILED is Unreachable.
+        Assert.Equal("Unreachable", NetworkLinuxTables.NeighborState(0x08));
         Assert.Equal("Incomplete", NetworkLinuxTables.NeighborState(0));
 
         Assert.False(NetworkLinuxTables.TryParseNeighbor("a b", out _));
