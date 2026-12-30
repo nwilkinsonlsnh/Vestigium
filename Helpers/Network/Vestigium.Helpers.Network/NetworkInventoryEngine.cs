@@ -152,8 +152,10 @@ internal static class NetworkInventoryEngine
             try
             {
                 var v4 = props.GetIPv4Properties();
-                index = v4.Index;
-                mtu = v4.Mtu > 0 ? v4.Mtu : null;
+                if (v4.Index > 0)
+                    index = v4.Index;
+                if (v4.Mtu > 0)
+                    mtu = v4.Mtu;
             }
             catch (NetworkInformationException)
             {
@@ -161,6 +163,32 @@ internal static class NetworkInventoryEngine
             catch (PlatformNotSupportedException)
             {
             }
+
+            if (index is null or <= 0 || mtu is null)
+            {
+                try
+                {
+                    var v6 = props.GetIPv6Properties();
+                    if (index is null or <= 0 && v6.Index > 0)
+                        index = v6.Index;
+                    if (mtu is null && v6.Mtu > 0)
+                        mtu = v6.Mtu;
+                }
+                catch (NetworkInformationException)
+                {
+                }
+                catch (PlatformNotSupportedException)
+                {
+                }
+            }
+        }
+
+        if (OperatingSystem.IsLinux())
+        {
+            if (index is null or <= 0)
+                index = TryReadLinuxSysInt($"/sys/class/net/{nic.Name}/ifindex");
+            if (mtu is null)
+                mtu = TryReadLinuxSysInt($"/sys/class/net/{nic.Name}/mtu");
         }
 
         NetworkInventoryWindows.ReadInterface(
@@ -171,6 +199,70 @@ internal static class NetworkInventoryEngine
             out var leaseObtained,
             out var leaseExpires);
         var driver = NetworkInventoryWindows.ReadDriver(nic, out var physical);
+        var dhcp = ReadDhcp(nic, props, leaseObtained, leaseExpires);
+
+        if (OperatingSystem.IsLinux())
+        {
+            var dbus = LinuxDBus.TryReadAdapterDhcp(nic.Name, index);
+            if (dbus is not null)
+            {
+                dhcp = dbus.Dhcp;
+                if (dns.Length == 0 && dbus.DnsServers.Count > 0)
+                    dns = dbus.DnsServers.ToArray();
+                if (suffix is null && dbus.DnsSuffix is not null)
+                    suffix = dbus.DnsSuffix;
+            }
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            var macDhcp = MacSystemConfiguration.TryReadAdapterDhcp(nic.Name);
+            if (macDhcp is not null)
+            {
+                dhcp = macDhcp.Dhcp;
+                if (dns.Length == 0 && macDhcp.DnsServers.Count > 0)
+                    dns = macDhcp.DnsServers.ToArray();
+                if (suffix is null && macDhcp.DnsSuffix is not null)
+                    suffix = macDhcp.DnsSuffix;
+            }
+        }
+
+        if ((gateways.Length == 0 || metric is null) && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()))
+        {
+            try
+            {
+                var routes = NetworkStackEngine.GetRoutes(RouteFamily.All);
+                var matchingDefaults = routes.Where(r =>
+                    r.PrefixLength == 0
+                    && ((index is > 0 && r.InterfaceIndex == index)
+                        || string.Equals(r.InterfaceName, nic.Name, StringComparison.OrdinalIgnoreCase))).ToList();
+                if (gateways.Length == 0 && matchingDefaults.Count > 0)
+                {
+                    gateways = matchingDefaults
+                        .Select(r => r.Gateway)
+                        .Where(g => !string.IsNullOrWhiteSpace(g) && g != "0.0.0.0" && g != "::")
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                }
+                if (metric is null)
+                {
+                    var v4Def = matchingDefaults.FirstOrDefault(r => r.Family == AddressFamily.InterNetwork);
+                    if (v4Def is not null)
+                        metric = v4Def.Metric;
+                }
+            }
+            catch (Exception)
+            {
+            }
+        }
+
+        if (dns.Length == 0 && unicast.Count > 0 && nic.NetworkInterfaceType != NetworkInterfaceType.Loopback && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()))
+        {
+            var fallbackDns = DnsClient.ReadResolvConfFile("/run/systemd/resolve/resolv.conf");
+            if (fallbackDns.Count == 0)
+                fallbackDns = DnsClient.ReadResolvConfFile("/etc/resolv.conf");
+            if (fallbackDns.Count > 0)
+                dns = fallbackDns.ToArray();
+        }
 
         return new NetworkAdapter(
             nic.Id,
@@ -184,7 +276,7 @@ internal static class NetworkInventoryEngine
             unicast,
             gateways,
             dns,
-            ReadDhcp(nic, props, leaseObtained, leaseExpires),
+            dhcp,
             ReadNetbios(nic),
             index,
             metric,
@@ -378,6 +470,21 @@ internal static class NetworkInventoryEngine
             return speed > 0 ? speed : null;
         }
         catch (NetworkInformationException)
+        {
+            return null;
+        }
+    }
+
+    private static int? TryReadLinuxSysInt(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+                return null;
+            var text = File.ReadAllText(path).Trim();
+            return int.TryParse(text, out var val) && val > 0 ? val : null;
+        }
+        catch (Exception)
         {
             return null;
         }

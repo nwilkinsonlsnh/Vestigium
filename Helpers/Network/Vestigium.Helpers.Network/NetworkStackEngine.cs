@@ -66,6 +66,17 @@ internal static class NetworkStackEngine
         }
 
         EnrichOwners(rows);
+        if (rows.Any(r => r.OwnerHidden))
+        {
+            var route = NetworkElevation.Route(NetworkOperation.GetConnections, supportedInProcess: true);
+            if (route == ElevationRoute.UseProvider)
+            {
+                var elevReq = new GetConnectionsElevationRequest(
+                    q.Protocol, q.ListeningOnly, q.EstablishedOnly, q.Family, q.Port, q.ProcessId, q.ProcessName);
+                return NetworkElevation.Current!.ExecuteAsync<GetConnectionsElevationRequest, IReadOnlyList<NetworkConnection>>(
+                    NetworkOperation.GetConnections, elevReq, null, CancellationToken.None).GetAwaiter().GetResult();
+            }
+        }
         return FilterConnections(rows, q);
     }
 

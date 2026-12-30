@@ -105,7 +105,8 @@ internal static class IcmpTraceEngine
         var needsElevation = false;
         var elevationSuggested = false;
 
-        // Default trace on Linux falls back to UDP when ICMP is refused without elevation (R-80).
+        // Default trace on Linux falls back to UDP when ICMP is refused without elevation (R-80),
+        // or routes to the elevation provider when enabled (R-78).
         if (options.Protocol is null && !options.PreferUdp && OperatingSystem.IsLinux())
         {
             var probeCheck = await IcmpTransportFactory.Current.SendAsync(
@@ -113,6 +114,17 @@ internal static class IcmpTraceEngine
                 token).ConfigureAwait(false);
             if (probeCheck.Status == IcmpEchoStatus.ProtocolForbidden)
             {
+                var route = NetworkElevation.Route(NetworkOperation.Trace, supportedInProcess: true);
+                if (route == ElevationRoute.UseProvider)
+                {
+                    var elevReq = new TraceElevationRequest(
+                        target, options.MaxHops, options.ProbesPerHop, options.ParallelHops,
+                        timeoutMs, options.BufferSize, options.PreferUdp, ProbeProtocol.Icmp,
+                        options.TcpPort, options.InterfaceIndex, options.SourceAddress,
+                        options.Family, options.ResolveNames, options.AllProbes);
+                    return await NetworkElevation.Current!.ExecuteAsync<TraceElevationRequest, IcmpTraceResult>(
+                        NetworkOperation.Trace, elevReq, obj => { if (obj is IcmpTraceHop h) options.OnHop?.Invoke(h); }, token).ConfigureAwait(false);
+                }
                 protocol = ProbeProtocol.Udp;
                 elevationSuggested = true;
             }

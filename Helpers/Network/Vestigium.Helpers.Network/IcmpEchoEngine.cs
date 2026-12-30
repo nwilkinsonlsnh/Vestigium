@@ -190,7 +190,28 @@ internal static class IcmpEchoEngine
                 });
 
                 if (probe.Status == IcmpEchoStatus.ProtocolForbidden)
+                {
+                    var route = NetworkElevation.Route(NetworkOperation.IcmpEcho, supportedInProcess: true);
+                    if (route == ElevationRoute.UseProvider && sequence == 1)
+                    {
+                        var elevReq = new IcmpEchoElevationRequest(
+                            target,
+                            options.Count,
+                            (int)options.Timeout.TotalMilliseconds,
+                            (int)options.Interval.TotalMilliseconds,
+                            options.BufferSize,
+                            options.Ttl,
+                            options.DontFragment,
+                            options.MaxDuration.HasValue ? (int)options.MaxDuration.Value.TotalMilliseconds : null,
+                            options.AllowBurst,
+                            options.InterfaceIndex,
+                            options.SourceAddress,
+                            options.Family);
+                        return await NetworkElevation.Current!.ExecuteAsync<IcmpEchoElevationRequest, IcmpEchoResult>(
+                            NetworkOperation.IcmpEcho, elevReq, null, token).ConfigureAwait(false);
+                    }
                     break;
+                }
 
                 if (options.Count > 0 && sequence >= options.Count)
                     break;

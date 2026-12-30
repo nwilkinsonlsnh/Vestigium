@@ -196,6 +196,16 @@ internal static class PathMtuEngine
 
                 if (reply.Status == IcmpEchoStatus.ProtocolForbidden)
                 {
+                    var route = NetworkElevation.Route(NetworkOperation.PathMtu, supportedInProcess: true);
+                    if (route == ElevationRoute.UseProvider && tries.Count == 1)
+                    {
+                        var elevReq = new PathMtuElevationRequest(
+                            target, (int)options.Timeout.TotalMilliseconds, options.MinPayload, options.MaxPayload,
+                            options.HasExplicitMaxPayload, options.InterfaceIndex, options.SourceAddress,
+                            options.Family, (int)options.MaxDuration.TotalMilliseconds, options.MaxProbes);
+                        return await NetworkElevation.Current!.ExecuteAsync<PathMtuElevationRequest, PathMtuResult>(
+                            NetworkOperation.PathMtu, elevReq, null, token).ConfigureAwait(false);
+                    }
                     status = NetworkJobStatus.Failed;
                     break;
                 }

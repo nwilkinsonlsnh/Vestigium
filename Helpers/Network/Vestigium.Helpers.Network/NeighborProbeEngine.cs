@@ -53,6 +53,12 @@ internal static class NeighborProbeEngine
             var (mac, ifIdx, denied) = await Task.Run(() => NeighborResolve.ResolveWithInfo(ip), token).ConfigureAwait(false);
             if (denied)
             {
+                var route = NetworkElevation.Route(NetworkOperation.ProbeNeighbor, supportedInProcess: true);
+                if (route == ElevationRoute.UseProvider)
+                {
+                    return await NetworkElevation.Current!.ExecuteAsync<ProbeNeighborElevationRequest, NeighborProbeResult>(
+                        NetworkOperation.ProbeNeighbor, new ProbeNeighborElevationRequest(targetStr, (int)o.Timeout.TotalMilliseconds), null, token).ConfigureAwait(false);
+                }
                 return new NeighborProbeResult(targetStr, null, false)
                 {
                     ElapsedMs = started.ElapsedMilliseconds,

@@ -5,7 +5,8 @@
     <AssemblyName>Vestigium.Helpers.Network</AssemblyName>
     <Description>Workstation inventory and protocol jobs for diagnostic hosts. Logging via Vestigium.Logging. Campaign stats via Vestigium.Helpers.Json. P95 via Analytics. Share probes via FileIo. OUI lookup is a caller URL. The embedded snapshot is a stub.</Description>
     <!-- 1.4.10 adds the common-port catalog. Forward by port, reverse by name. -->
-    <Version>2.1.1</Version>
+    <Version>2.2.0</Version>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;icmp;dns;share;oui;netbios;lmhosts;ports;vestigium</PackageTags>
@@ -24,6 +25,9 @@
     <InternalsVisibleTo Include="Vestigium.Helpers.Services.Tests" />
     <InternalsVisibleTo Include="Vestigium.Helpers.Network.Tests" />
     <InternalsVisibleTo Include="Vestigium.Helpers.Network.RawSocket" />
+    <InternalsVisibleTo Include="Vestigium.Helpers.Network.CrossPlatform.Tests" />
+    <InternalsVisibleTo Include="Vestigium.Helpers.Network.Elevated" />
+    <InternalsVisibleTo Include="Vestigium.Helpers.Network.Elevated.Host" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Vestigium.Helpers.Json" Version="1.0.1" />
