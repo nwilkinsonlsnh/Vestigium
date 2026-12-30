@@ -29,6 +29,8 @@
     <PackageReference Include="Vestigium.Helpers.Json" Version="1.0.1" />
     <PackageReference Include="Vestigium.Helpers.Analytics" Version="1.0.4" />
     <PackageReference Include="Vestigium.Helpers.FileIo" Version="4.1.0" />
+    <PackageReference Include="System.Management" Version="9.0.0" />
+    <PackageReference Include="Tmds.DBus.Protocol" Version="0.21.3" />
   </ItemGroup>
   <ItemGroup>
     <Content Include="README.md">

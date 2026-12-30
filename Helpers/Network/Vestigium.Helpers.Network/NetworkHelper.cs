@@ -137,11 +137,27 @@ public static partial class NetworkHelper
         return rows;
     }
 
+    public static IReadOnlyList<NetworkRoute> GetRoutes(NetworkRouteQuery query)
+    {
+        using var scope = NetworkLog.Begin(HelperLog.Subcategories.Route, nameof(GetRoutes));
+        var rows = NetworkStackEngine.GetRoutes(query);
+        NetworkLog.Success(HelperLog.Subcategories.Route, $"routes={rows.Count} family={query.Family}");
+        return rows;
+    }
+
     public static IReadOnlyList<NetworkNeighbor> GetNeighbors(RouteFamily family = RouteFamily.All)
     {
         using var scope = NetworkLog.Begin(HelperLog.Subcategories.Neighbor, nameof(GetNeighbors));
         var rows = NetworkStackEngine.GetNeighbors(family);
         NetworkLog.Success(HelperLog.Subcategories.Neighbor, $"neighbors={rows.Count} family={family}");
+        return rows;
+    }
+
+    public static IReadOnlyList<NetworkNeighbor> GetNeighbors(NetworkNeighborQuery query)
+    {
+        using var scope = NetworkLog.Begin(HelperLog.Subcategories.Neighbor, nameof(GetNeighbors));
+        var rows = NetworkStackEngine.GetNeighbors(query);
+        NetworkLog.Success(HelperLog.Subcategories.Neighbor, $"neighbors={rows.Count} family={query.Family}");
         return rows;
     }
 

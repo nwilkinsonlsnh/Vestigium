@@ -43,4 +43,14 @@ public static partial class NetworkHelper
         IcmpTraceOptions? options = null,
         CancellationToken cancellationToken = default)
         => IcmpTraceEngine.StreamAsync(target, options, cancellationToken);
+
+    public static Task<IReadOnlyList<NetworkRoute>> GetRoutesAsync(
+        NetworkRouteQuery query,
+        CancellationToken cancellationToken = default)
+        => Task.Run(() => GetRoutes(query), cancellationToken);
+
+    public static Task<IReadOnlyList<NetworkNeighbor>> GetNeighborsAsync(
+        NetworkNeighborQuery query,
+        CancellationToken cancellationToken = default)
+        => Task.Run(() => GetNeighbors(query), cancellationToken);
 }
