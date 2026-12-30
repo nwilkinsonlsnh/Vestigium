@@ -93,7 +93,9 @@ internal sealed class OperationDispatcher(bool capabilitiesOnly = false)
                     SourceAddress = req.SourceAddress,
                     Family = req.Family,
                     MaxDuration = TimeSpan.FromMilliseconds(req.MaxDurationMs),
-                    MaxProbes = req.MaxProbes
+                    MaxProbes = req.MaxProbes,
+                    LimitToAdapterMtu = req.LimitToAdapterMtu ?? false,
+                    StartWithMaxPayload = req.StartWithMaxPayload ?? false
                 };
                 if (req.HasExplicitMaxPayload)
                     opts.MaxPayload = req.MaxPayload;

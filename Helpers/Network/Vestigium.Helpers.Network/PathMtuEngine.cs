@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using Vestigium.Helpers;
@@ -9,6 +10,7 @@ internal static class PathMtuEngine
 {
     public const int Ipv4HeaderOverhead = 28;
     public const int Ipv6HeaderOverhead = 48;
+    internal const int MinElevatedDurationMs = 100;
 
     public static NetworkJob<PathMtuResult> Create(string target, PathMtuOptions? options)
     {
@@ -102,6 +104,93 @@ internal static class PathMtuEngine
         return null;
     }
 
+    internal static bool IsDistinctReply(
+        string? replyAddress,
+        IPAddress destination,
+        IReadOnlySet<IPAddress> localAddresses)
+    {
+        if (string.IsNullOrWhiteSpace(replyAddress))
+            return false;
+        if (!IPAddress.TryParse(replyAddress.Trim(), out var ip))
+            return false;
+
+        var norm = EgressLookup.NormalizeAddress(ip);
+        if (norm.Equals(IPAddress.Any) || norm.Equals(IPAddress.IPv6Any))
+            return false;
+        if (norm.Equals(EgressLookup.NormalizeAddress(destination)))
+            return false;
+        if (localAddresses.Contains(norm))
+            return false;
+
+        return true;
+    }
+
+    internal static (PathMtuTooBigOrigin? Origin, string? ReplyAddress, string? Detail) ResolveTryMetadata(
+        IcmpProbeReply reply,
+        PathMtuOutcome outcome,
+        int packetSize,
+        int? adapterMtu,
+        IPAddress destination,
+        IReadOnlySet<IPAddress> localAddresses)
+    {
+        if (outcome != PathMtuOutcome.TooBig)
+        {
+            string? addr = outcome == PathMtuOutcome.Passed
+                ? (reply.ReplyAddress ?? reply.Address)
+                : (reply.Status is IcmpEchoStatus.DestinationUnreachable or IcmpEchoStatus.TtlExpired ? reply.ReplyAddress : null);
+            return (null, addr, reply.Detail);
+        }
+
+        if (reply.WindowsTooBig != WindowsTooBigSource.None)
+        {
+            if (reply.WindowsTooBig == WindowsTooBigSource.ReplyStatus
+                && IsDistinctReply(reply.ReplyAddress, destination, localAddresses))
+            {
+                return (
+                    PathMtuTooBigOrigin.Path,
+                    reply.ReplyAddress,
+                    AppendDetail(reply.Detail, $"Path: distinct responder {reply.ReplyAddress}"));
+            }
+
+            if (adapterMtu is { } amtu && packetSize > amtu)
+            {
+                return (
+                    PathMtuTooBigOrigin.Local,
+                    null,
+                    AppendDetail(reply.Detail, $"Local: size {packetSize} exceeds adapter MTU {amtu}"));
+            }
+
+            var elapsed = reply.MeasuredElapsedMs ?? reply.RoundtripMs;
+            if (elapsed < 1.0)
+            {
+                return (
+                    PathMtuTooBigOrigin.Local,
+                    null,
+                    AppendDetail(reply.Detail, string.Create(CultureInfo.InvariantCulture, $"Local: no distinct responder and elapsed {elapsed:0.##} ms < 1 ms")));
+            }
+
+            if (reply.WindowsTooBig == WindowsTooBigSource.Error)
+            {
+                return (
+                    PathMtuTooBigOrigin.Local,
+                    null,
+                    AppendDetail(reply.Detail, "Local: Windows no-reply error 11009"));
+            }
+
+            return (
+                PathMtuTooBigOrigin.Unknown,
+                null,
+                AppendDetail(reply.Detail, "Unknown: ambiguous Windows 11009 reply"));
+        }
+
+        var origin = reply.TooBigOrigin ?? PathMtuTooBigOrigin.Unknown;
+        var replyAddr = origin == PathMtuTooBigOrigin.Local ? null : reply.ReplyAddress;
+        return (origin, replyAddr, reply.Detail);
+    }
+
+    private static string AppendDetail(string? baseDetail, string note)
+        => string.IsNullOrWhiteSpace(baseDetail) ? note : $"{baseDetail}; {note}";
+
     internal static async Task<PathMtuResult> RunAsync(
         string jobId,
         string target,
@@ -120,19 +209,43 @@ internal static class PathMtuEngine
             return new PathMtuResult(jobId, target, null, NetworkJobStatus.Failed, null, false, []);
         }
 
+        var started = Stopwatch.StartNew();
         var overhead = resolved.AddressFamily == AddressFamily.InterNetworkV6 ? Ipv6HeaderOverhead : Ipv4HeaderOverhead;
-        var maxPayload = options.HasExplicitMaxPayload
+        var requestedMaxPayload = options.HasExplicitMaxPayload
             ? options.MaxPayload
             : (resolved.AddressFamily == AddressFamily.InterNetworkV6 ? PathMtuOptions.DefaultIpv6MaxPayload : PathMtuOptions.DefaultIpv4MaxPayload);
-        if (maxPayload < options.MinPayload)
-            maxPayload = options.MinPayload;
+        if (requestedMaxPayload < options.MinPayload)
+            requestedMaxPayload = options.MinPayload;
+
+        var egress = EgressLookup.TryResolveForPathMtu(resolved, options.InterfaceIndex, options.SourceAddress, out var localAddresses);
+        var adapterMtu = egress?.Mtu;
+        var adapterMaxPayload = egress?.MaxPayload;
+
+        var effectiveMaxPayload = requestedMaxPayload;
+        if (options.LimitToAdapterMtu && adapterMaxPayload is { } cap)
+        {
+            if (cap < options.MinPayload)
+            {
+                var failed = new PathMtuResult(jobId, target, resolved.ToString(), NetworkJobStatus.Failed, null, false, [])
+                {
+                    Mtu = null,
+                    AdapterMtu = adapterMtu,
+                    RequestedMaxPayload = requestedMaxPayload,
+                    EffectiveMaxPayload = cap
+                };
+                IcmpEchoEngine.LogFinished(NetworkJobStatus.Failed, $"pathMtu job={jobId} target={target} adapterMtu={adapterMtu} min={options.MinPayload} cap={cap} tries=0");
+                return failed;
+            }
+
+            if (cap < effectiveMaxPayload)
+                effectiveMaxPayload = cap;
+        }
 
         var tries = new List<PathMtuTry>();
         int? largest = null;
         var lo = options.MinPayload;
-        var hi = maxPayload;
+        var hi = effectiveMaxPayload;
         var unknown = new HashSet<int>();
-        var started = Stopwatch.StartNew();
         var status = NetworkJobStatus.Success;
         string? limitReached = null;
         var needsElevation = false;
@@ -140,9 +253,8 @@ internal static class PathMtuEngine
 
         try
         {
-            // Verify MinPayload passes first (R-30: if smallest payload does not pass, search ends).
-            var firstSize = lo;
-            var checkingMin = true;
+            var checkingMaxFirst = options.StartWithMaxPayload;
+            var checkingMin = !options.StartWithMaxPayload;
 
             while (true)
             {
@@ -159,7 +271,11 @@ internal static class PathMtuEngine
                     break;
                 }
 
-                int? next = checkingMin ? firstSize : NextSize(lo, hi, unknown);
+                int? next = checkingMaxFirst
+                    ? effectiveMaxPayload
+                    : checkingMin
+                        ? options.MinPayload
+                        : NextSize(lo, hi, unknown);
                 if (next is null)
                     break;
 
@@ -178,9 +294,15 @@ internal static class PathMtuEngine
 
                 var outcome = Classify(reply.Status, reply.Detail, reply.IsTooBig, reply.PayloadRestricted);
                 var passed = outcome == PathMtuOutcome.Passed;
+                var packetSize = payloadSize + overhead;
+                var (tooBigOrigin, replyAddress, detail) = ResolveTryMetadata(reply, outcome, packetSize, adapterMtu, resolved, localAddresses);
+
                 tries.Add(new PathMtuTry(payloadSize, passed, outcome, reply.Status, reply.RoundtripTimeMs)
                 {
-                    Size = payloadSize + overhead
+                    Size = packetSize,
+                    TooBigOrigin = tooBigOrigin,
+                    ReplyAddress = replyAddress,
+                    Detail = detail
                 });
 
                 progress?.Report(new NetworkProgress
@@ -199,15 +321,69 @@ internal static class PathMtuEngine
                     var route = NetworkElevation.Route(NetworkOperation.PathMtu, supportedInProcess: true);
                     if (route == ElevationRoute.UseProvider && tries.Count == 1)
                     {
+                        var remainingProbes = options.MaxProbes - tries.Count;
+                        if (remainingProbes < 1)
+                        {
+                            limitReached = "MaxProbes";
+                            status = NetworkJobStatus.Failed;
+                            break;
+                        }
+
+                        var remainingDurationMs = (int)Math.Floor((options.MaxDuration - started.Elapsed).TotalMilliseconds);
+                        if (remainingDurationMs < MinElevatedDurationMs)
+                        {
+                            limitReached = "MaxDuration";
+                            status = NetworkJobStatus.Failed;
+                            break;
+                        }
+
                         var elevReq = new PathMtuElevationRequest(
-                            target, (int)options.Timeout.TotalMilliseconds, options.MinPayload, options.MaxPayload,
-                            options.HasExplicitMaxPayload, options.InterfaceIndex, options.SourceAddress,
-                            options.Family, (int)options.MaxDuration.TotalMilliseconds, options.MaxProbes);
+                            target,
+                            (int)options.Timeout.TotalMilliseconds,
+                            options.MinPayload,
+                            options.MaxPayload,
+                            options.HasExplicitMaxPayload,
+                            options.InterfaceIndex,
+                            options.SourceAddress,
+                            options.Family,
+                            remainingDurationMs,
+                            remainingProbes)
+                        {
+                            LimitToAdapterMtu = options.LimitToAdapterMtu,
+                            StartWithMaxPayload = options.StartWithMaxPayload
+                        };
                         return await NetworkElevation.Current!.ExecuteAsync<PathMtuElevationRequest, PathMtuResult>(
                             NetworkOperation.PathMtu, elevReq, null, token).ConfigureAwait(false);
                     }
+
                     status = NetworkJobStatus.Failed;
                     break;
+                }
+
+                if (checkingMaxFirst)
+                {
+                    checkingMaxFirst = false;
+                    if (passed)
+                    {
+                        largest = payloadSize;
+                        break;
+                    }
+
+                    if (effectiveMaxPayload == options.MinPayload)
+                        break;
+
+                    if (outcome == PathMtuOutcome.TooBig)
+                    {
+                        hi = payloadSize - 1;
+                    }
+                    else
+                    {
+                        unknown.Add(payloadSize);
+                        hi = payloadSize - 1;
+                    }
+
+                    checkingMin = true;
+                    continue;
                 }
 
                 if (checkingMin)
@@ -231,7 +407,7 @@ internal static class PathMtuEngine
         if (status == NetworkJobStatus.Success && largest is null && tries.Count > 0)
             status = NetworkJobStatus.Failed;
 
-        var hitCeiling = largest.HasValue && largest.Value >= maxPayload;
+        var hitCeiling = largest.HasValue && largest.Value >= effectiveMaxPayload;
         int? mtu = largest.HasValue ? largest.Value + overhead : null;
 
         var result = new PathMtuResult(
@@ -245,10 +421,13 @@ internal static class PathMtuEngine
         {
             Mtu = mtu,
             LimitReached = limitReached,
-            NeedsElevation = needsElevation
+            NeedsElevation = needsElevation,
+            AdapterMtu = adapterMtu,
+            RequestedMaxPayload = requestedMaxPayload,
+            EffectiveMaxPayload = effectiveMaxPayload
         };
 
-        IcmpEchoEngine.LogFinished(status, $"pathMtu job={jobId} target={target} mtu={mtu} largest={largest} tries={tries.Count} limit={limitReached ?? "none"}");
+        IcmpEchoEngine.LogFinished(status, $"pathMtu job={jobId} target={target} mtu={mtu} largest={largest} adapterMtu={adapterMtu} tries={tries.Count} limit={limitReached ?? "none"}");
         return result;
     }
 }

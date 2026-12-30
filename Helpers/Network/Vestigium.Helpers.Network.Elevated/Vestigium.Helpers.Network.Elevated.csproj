@@ -4,9 +4,10 @@
     <RootNamespace>Vestigium.Helpers.Network.Elevated</RootNamespace>
     <AssemblyName>Vestigium.Helpers.Network.Elevated</AssemblyName>
     <Description>Cross-platform elevated network helper for Vestigium.Helpers.Network. Runs allow-listed privileged network operations in a short-lived elevated helper process over a peer-verified local channel.</Description>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <PackageId>Vestigium.Helpers.Network.Elevated</PackageId>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReleaseNotes>PR16 (1.1.0): Forwards LimitToAdapterMtu and StartWithMaxPayload for PathMtu in Vestigium.Helpers.Network 2.3.0 and returns the new adapter MTU and refusal origin fields within one shared search budget.</PackageReleaseNotes>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;elevated;uac;sudo;icmp;trace;dhcp;dns;vestigium</PackageTags>

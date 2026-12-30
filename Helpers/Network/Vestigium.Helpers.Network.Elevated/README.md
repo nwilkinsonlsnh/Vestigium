@@ -1,6 +1,6 @@
 # Vestigium.Helpers.Network.Elevated
 
-Cross-platform elevated network helper for `Vestigium.Helpers.Network`.
+Cross-platform elevated network helper for `Vestigium.Helpers.Network` (1.1.0, depends on `Vestigium.Helpers.Network` 2.3.0).
 
 Runs only the fixed allow-list of privileged network operations in a short-lived elevated helper process (`Vestigium.Helpers.Network.Elevated.Host`) while keeping the host application unprivileged.
 
@@ -39,7 +39,7 @@ For a single command (`vestigium --enable <tool> ...`), pass `ElevationSessionKi
 |---|---|
 | `IcmpEcho` | Raw ICMP echo (vPing) |
 | `Trace` | ICMP/UDP/TCP traceroute (vTrace) |
-| `PathMtu` | Path MTU discovery (vTrace `--mtu`) |
+| `PathMtu` | Path MTU discovery (vTrace `--mtu`), forwarding `LimitToAdapterMtu` and `StartWithMaxPayload` within one shared search budget |
 | `Pathping` | Combined trace + per-hop loss/latency (vPathPing) |
 | `GetConnections` | Active TCP/UDP connections with process owners (vNetstat) |
 | `ProbeNeighbor` | ARP/NDP neighbor probe when access is refused (vArp) |
@@ -62,6 +62,10 @@ Route changes, arbitrary commands, file paths, and scripts are never accepted.
 - **IPC**: Length-prefixed JSON frames (64 KiB max request), one-time 256-bit random token and protocol version check on `Hello`, peer credential verification (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED`/`LOCAL_PEERPID` on macOS, named pipe PID + SID ACL on Windows), and `0700` directory / `0600` socket permissions on Unix.
 - **Lifetime**: The helper exits on `StopAsync` (`Shutdown`), on client process exit, after 5 idle minutes in an interactive session, or immediately after a one-command session finishes.
 - **Packaging**: Ships six framework-dependent RID helper builds (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) under `tools/<rid>/` with embedded debug symbols. Consuming projects automatically copy the needed RID(s) to `elevated/<rid>/`.
+
+## Compatibility
+
+Protocol version remains 1. New `PathMtu` request and result fields added in 1.1.0 are optional and nullable; older 1.0.0 helpers ignore unknown request fields and return readable results with the new fields null. Pairing `Vestigium.Helpers.Network` 2.3.0 with `Vestigium.Helpers.Network.Elevated` 1.1.0 is recommended.
 
 ## License
 

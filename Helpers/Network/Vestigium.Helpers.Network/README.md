@@ -6,8 +6,8 @@ Workstation inventory and protocol jobs for diagnostic hosts. Not a CLI. Not `pi
 
 | Field | Value |
 |---|---|
-| Package | `Vestigium.Helpers.Network` 2.2.0 |
-| Version rule | `2.2.0` (PR15) adds first-class Windows, Linux, and macOS support, streaming trace (`TraceStream`), PMTU `Mtu` & limits, subnet paging/VLSM/PTR, DNS egress & parallel lookups, 3-OS connections/owners/stats/routes/neighbors, full `ProbeTls` chain/cipher/name-match, cancellable `ProbeNeighborAsync`, DHCP/DNS cache actions, and `INetworkElevationProvider`. |
+| Package | `Vestigium.Helpers.Network` 2.3.0 |
+| Version rule | `2.3.0` (PR16) adds the public egress interface lookup (`GetEgressAsync`), optional adapter MTU capping (`LimitToAdapterMtu`) and largest-size-first probing (`StartWithMaxPayload`) for `PathMtu`, and too-big refusal origin (`Local`/`Path`/`Unknown`), responder address, and detail across Windows, Linux, and macOS. |
 | TFM | `net10.0` (Windows, Linux, macOS) |
 | APPID | `Network` (`NetworkCatalog.AppId`) |
 | EVENTID | Reserved 14500–14999 (used through 14560) |
@@ -20,7 +20,7 @@ Does not plot. OUI completeness is a URL fetched on request. The embedded snapsh
 ## Consume
 
 ```xml
-<PackageReference Include="Vestigium.Helpers.Network" Version="2.2.0" />
+<PackageReference Include="Vestigium.Helpers.Network" Version="2.3.0" />
 ```
 
 ```csharp
@@ -34,6 +34,8 @@ var path = await NetworkHelper.Pathping("192.0.2.1").RunAsync();
 var tcp  = await NetworkHelper.TcpConnect("192.0.2.1", 443).RunAsync();
 var udp  = await NetworkHelper.UdpProbe("192.0.2.1", 53).RunAsync();
 var ask  = await NetworkHelper.ProbeDns("example.com").RunAsync();
+var egress = await NetworkHelper.GetEgressAsync("1.1.1.1");
+var pmtu = await NetworkHelper.PathMtu("1.1.1.1", new PathMtuOptions { LimitToAdapterMtu = true, StartWithMaxPayload = true }).RunAsync();
 var hosts = NetworkHelper.HostsFromPrefix("192.0.2.0/30");
 var scan = await NetworkHelper.ScanPorts(hosts, NetworkHelper.PortsWellKnown("windows"), new PortScanOptions { OpenOnly = true, ReadBanner = true }).RunAsync();
 var rows = PortScanCsv.Rows(scan);
@@ -41,6 +43,8 @@ var csv = PortScanCsv.Write(scan);
 ```
 
 `Ping` / `Trace` are aliases for `IcmpEcho` / `IcmpTrace`.
+
+`GetEgressAsync` returns `null` for the MTU and maximum payload when the operating system does not report a usable MTU. On Windows, the loopback interface reports an MTU of 4,294,967,295 (0xFFFFFFFF), which .NET reads as -1. In that case Mtu and MaxPayload are null, and PathMtu keeps the same limits as when any adapter MTU is unknown. With `LimitToAdapterMtu`, an unknown MTU does not reduce the search.
 
 ## Surface
 
@@ -62,7 +66,8 @@ var csv = PortScanCsv.Write(scan);
 | `InferDevice` | `InferenceResult` | Pure. Evidence in, class / vendor / confidence out. |
 | `WatchAdapter` | `NetworkJob<AdapterWatchResult>` | Oper-status samples. No bill. |
 | `SampleCounters` | `NetworkJob<CounterSampleResult>` | One adapter. No bill. |
-| `PathMtu` | `NetworkJob<PathMtuResult>` | Remote frame size. Shrinks only on too-big. |
+| `GetEgressAsync` | `Task<NetworkEgress?>` | Resolves outgoing adapter and family-specific interface MTU without sending ICMP probes. |
+| `PathMtu` | `NetworkJob<PathMtuResult>` | Remote frame size. Optional adapter MTU cap, largest-size-first probe, and too-big refusal origin (`Local`/`Path`/`Unknown`). |
 | `LookupAsync` | DNS result | |
 | `GetConnections` / `GetRoutes` / `GetNeighbors` | lists | `GetNeighbors(RouteFamily)` reads one family. Parameterless is `All`. |
 | `GetRoutesAsync` / `GetNeighborsAsync` / `GetConnectionsAsync` | task of the same list | Token cancels the wait. It does not abort `iphlpapi`. Not a `NetworkJob`. |
