@@ -4,6 +4,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <!-- Every NuGet package in the Vestigium repository is MIT licensed. -->
+  <PropertyGroup Condition="'$(PackageLicenseFile)' == ''">
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+  </PropertyGroup>
+
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Vestigium.Logging' and '$(MSBuildProjectName)' != 'Vestigium.Logging.Tests' and '$(MSBuildProjectName)' != 'Vestigium.Logging.Demo'">
     <PackageReference Include="Vestigium.Logging" Version="2.0.0" />
   </ItemGroup>
