@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
@@ -9,31 +10,120 @@ namespace Vestigium.Helpers.Network;
 internal static class NeighborProbeEngine
 {
     public static NeighborProbeResult Probe(string address)
+        => ProbeAsync(address, null, CancellationToken.None).GetAwaiter().GetResult();
+
+    public static async Task<NeighborProbeResult> ProbeAsync(
+        string address,
+        NeighborProbeOptions? options,
+        CancellationToken token)
     {
         var text = HelperGuard.NotBlank(address, nameof(address)).Trim();
         if (!IPAddress.TryParse(text, out var ip))
         {
-            HelperLog.Reject(HelperLog.AppIds.Network, HelperLog.Subcategories.Neighbor, nameof(Probe), "not an IP");
-            throw new ArgumentException("Address must be a single IPv4 or IPv6 address.", nameof(address));
+            HelperLog.Reject(HelperLog.AppIds.Network, HelperLog.Subcategories.Neighbor, nameof(ProbeAsync), "address unparsable");
+            throw new ArgumentException("Address must be an IPv4 or IPv6 address.", nameof(address));
         }
 
+        var o = options ?? new NeighborProbeOptions();
+        if (o.Timeout <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(options), "Timeout must be greater than zero.");
+
+        token.ThrowIfCancellationRequested();
+        var started = Stopwatch.StartNew();
         NetworkLog.Pending(HelperLog.Subcategories.Neighbor, $"probeNeighbor address={ip}");
-        var mac = NeighborResolve.Resolve(ip);
-        if (string.IsNullOrWhiteSpace(mac) && OperatingSystem.IsWindows() && ip.AddressFamily == AddressFamily.InterNetwork)
-            mac = SendArp(ip);
-        if (string.IsNullOrWhiteSpace(mac))
+
+        var targetStr = ip.ToString();
+        var family = ip.AddressFamily == AddressFamily.InterNetworkV6 ? RouteFamily.Pv6 : RouteFamily.Pv4;
+
+        // 1. Check current neighbor table first.
+        var existing = FindInTable(targetStr, family);
+        if (existing is not null && !string.IsNullOrWhiteSpace(existing.MacAddress))
         {
-            Nudge(ip);
-            mac = NeighborResolve.Resolve(ip) ?? SendArpFallback(ip);
+            return new NeighborProbeResult(targetStr, existing.MacAddress, true)
+            {
+                InterfaceIndex = existing.InterfaceIndex,
+                InterfaceName = existing.InterfaceName,
+                ElapsedMs = started.ElapsedMilliseconds
+            };
         }
 
-        var found = !string.IsNullOrWhiteSpace(mac);
-        NetworkLog.Success(HelperLog.Subcategories.Neighbor, $"probeNeighbor address={ip} found={found}");
-        return new NeighborProbeResult(ip.ToString(), found ? mac : null, found);
+        // 2. Windows native resolution via ResolveIpNetEntry2 / SendARP.
+        if (OperatingSystem.IsWindows())
+        {
+            var (mac, ifIdx, denied) = await Task.Run(() => NeighborResolve.ResolveWithInfo(ip), token).ConfigureAwait(false);
+            if (denied)
+            {
+                return new NeighborProbeResult(targetStr, null, false)
+                {
+                    ElapsedMs = started.ElapsedMilliseconds,
+                    NeedsElevation = true
+                };
+            }
+
+            if (string.IsNullOrWhiteSpace(mac) && ip.AddressFamily == AddressFamily.InterNetwork)
+                mac = await Task.Run(() => SendArp(ip), token).ConfigureAwait(false);
+
+            if (!string.IsNullOrWhiteSpace(mac))
+            {
+                var entry = FindInTable(targetStr, family);
+                return new NeighborProbeResult(targetStr, mac, true)
+                {
+                    InterfaceIndex = ifIdx ?? entry?.InterfaceIndex,
+                    InterfaceName = entry?.InterfaceName,
+                    ElapsedMs = started.ElapsedMilliseconds
+                };
+            }
+        }
+
+        // 3. Nudge via UDP datagram and poll neighbor table every 50 ms until resolved or timeout (R-58, R-59).
+        Nudge(ip);
+        var deadline = o.Timeout;
+        while (started.Elapsed < deadline)
+        {
+            token.ThrowIfCancellationRequested();
+            var entry = FindInTable(targetStr, family);
+            if (entry is not null && !string.IsNullOrWhiteSpace(entry.MacAddress))
+            {
+                NetworkLog.Success(HelperLog.Subcategories.Neighbor, $"probeNeighbor address={ip} found=true ms={started.ElapsedMilliseconds}");
+                return new NeighborProbeResult(targetStr, entry.MacAddress, true)
+                {
+                    InterfaceIndex = entry.InterfaceIndex,
+                    InterfaceName = entry.InterfaceName,
+                    ElapsedMs = started.ElapsedMilliseconds
+                };
+            }
+
+            var remaining = deadline - started.Elapsed;
+            if (remaining <= TimeSpan.Zero)
+                break;
+            var delay = remaining < TimeSpan.FromMilliseconds(50) ? remaining : TimeSpan.FromMilliseconds(50);
+            await Task.Delay(delay, token).ConfigureAwait(false);
+        }
+
+        token.ThrowIfCancellationRequested();
+        NetworkLog.Success(HelperLog.Subcategories.Neighbor, $"probeNeighbor address={ip} found=false ms={started.ElapsedMilliseconds}");
+        return new NeighborProbeResult(targetStr, null, false)
+        {
+            ElapsedMs = started.ElapsedMilliseconds
+        };
     }
 
-    private static string? SendArpFallback(IPAddress ip)
-        => OperatingSystem.IsWindows() && ip.AddressFamily == AddressFamily.InterNetwork ? SendArp(ip) : null;
+    private static NetworkNeighbor? FindInTable(string address, RouteFamily family)
+    {
+        try
+        {
+            var rows = NetworkStackEngine.GetNeighbors(family);
+            foreach (var r in rows)
+            {
+                if (string.Equals(r.Address, address, StringComparison.OrdinalIgnoreCase))
+                    return r;
+            }
+        }
+        catch (Exception)
+        {
+        }
+        return null;
+    }
 
     private static void Nudge(IPAddress ip)
     {

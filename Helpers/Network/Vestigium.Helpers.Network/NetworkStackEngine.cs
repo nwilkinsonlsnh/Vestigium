@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.Versioning;
 
 namespace Vestigium.Helpers.Network;
 
@@ -289,6 +290,7 @@ internal static class NetworkStackEngine
             s.ReceivedPacketsDiscarded + s.OutputPacketsDiscarded,
             s.ReceivedPacketsWithHeadersErrors + s.ReceivedPacketsWithAddressErrors + s.ReceivedPacketsWithUnknownProtocol);
 
+    [SupportedOSPlatform("windows")]
     private static IcmpStatisticsSnapshot MapIcmp4(IcmpV4Statistics s)
         => new(
             s.MessagesReceived,
@@ -299,6 +301,7 @@ internal static class NetworkStackEngine
             s.DestinationUnreachableMessagesReceived + s.DestinationUnreachableMessagesSent,
             s.TimeExceededMessagesReceived + s.TimeExceededMessagesSent);
 
+    [SupportedOSPlatform("windows")]
     private static IcmpStatisticsSnapshot MapIcmp6(IcmpV6Statistics s)
         => new(
             s.MessagesReceived,

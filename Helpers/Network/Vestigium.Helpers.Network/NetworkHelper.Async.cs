@@ -53,4 +53,10 @@ public static partial class NetworkHelper
         NetworkNeighborQuery query,
         CancellationToken cancellationToken = default)
         => Task.Run(() => GetNeighbors(query), cancellationToken);
+
+    public static Task<NeighborProbeResult> ProbeNeighborAsync(
+        string address,
+        NeighborProbeOptions? options = null,
+        CancellationToken cancellationToken = default)
+        => NeighborProbeEngine.ProbeAsync(address, options, cancellationToken);
 }
