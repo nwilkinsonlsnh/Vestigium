@@ -372,13 +372,16 @@ public sealed class PR01PlatformAndSessionTests
             psi.ArgumentList.Add("-o");
             psi.ArgumentList.Add(outDir);
             psi.ArgumentList.Add("-p:EnableWindowsTargeting=true");
+            psi.ArgumentList.Add("--disable-build-servers");
+            psi.ArgumentList.Add("-nr:false");
 
             using var proc = Process.Start(psi)!;
             var stdoutTask = proc.StandardOutput.ReadToEndAsync();
             var stderrTask = proc.StandardError.ReadToEndAsync();
-            await proc.WaitForExitAsync();
-            var stdout = await stdoutTask;
-            var stderr = await stderrTask;
+            using var packCts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            await proc.WaitForExitAsync(packCts.Token);
+            var stdout = await stdoutTask.WaitAsync(TimeSpan.FromSeconds(10));
+            var stderr = await stderrTask.WaitAsync(TimeSpan.FromSeconds(10));
 
             Assert.True(proc.ExitCode == 0, $"dotnet pack failed ({proc.ExitCode}):\n{stdout}\n{stderr}");
 
