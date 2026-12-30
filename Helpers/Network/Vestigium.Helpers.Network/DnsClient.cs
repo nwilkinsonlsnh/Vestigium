@@ -10,6 +10,9 @@ namespace Vestigium.Helpers.Network;
 
 internal static class DnsClient
 {
+    private const string SystemdUpstreamResolvConf = "/run/systemd/resolve/resolv.conf";
+    private const string EtcResolvConf = "/etc/resolv.conf";
+
     public static async Task<DnsLookupResult> LookupAsync(string name, DnsLookupOptions? options, CancellationToken token)
     {
         var qname = HelperGuard.NotBlank(name, nameof(name)).Trim();
@@ -26,6 +29,7 @@ internal static class DnsClient
             throw new ArgumentOutOfRangeException(nameof(o.Timeout), "Timeout must be between 10 ms and 60 s.");
         }
 
+        EgressBind.Validate(o.InterfaceIndex, o.SourceAddress);
         DnsWireName.Guard(qname);
         var question = PrepareQuestion(qname, o.Type);
         if (o.Type != DnsRecordType.Ptr)
@@ -37,8 +41,9 @@ internal static class DnsClient
 
         var started = Stopwatch.StartNew();
         DnsLookupResult result;
-        var osDns = FirstOsDnsServer();
-        if (string.IsNullOrWhiteSpace(o.Server) && osDns is null && o.Type is DnsRecordType.A or DnsRecordType.Aaaa or DnsRecordType.Any)
+        var isPinned = EgressBind.IsPinned(o.InterfaceIndex, o.SourceAddress);
+        var osDns = FirstOsDnsServer(o.InterfaceIndex, o.SourceAddress);
+        if (!isPinned && string.IsNullOrWhiteSpace(o.Server) && osDns is null && o.Type is DnsRecordType.A or DnsRecordType.Aaaa or DnsRecordType.Any)
             result = await OsLookupAsync(question, o, started, token).ConfigureAwait(false);
         else
             result = await WireLookupAsync(question, o, started, token).ConfigureAwait(false);
@@ -56,28 +61,186 @@ internal static class DnsClient
     {
         var list = names?.ToArray() ?? [];
         HelperGuard.NotEmpty(list, nameof(names));
+        var o = options ?? new DnsLookupOptions();
+        if (o.MaxConcurrency is < DnsLookupOptions.MinConcurrency or > DnsLookupOptions.MaxAllowedConcurrency)
+            throw new ArgumentOutOfRangeException(
+                nameof(options),
+                $"MaxConcurrency must be between {DnsLookupOptions.MinConcurrency} and {DnsLookupOptions.MaxAllowedConcurrency}.");
+
         var results = new DnsLookupResult[list.Length];
+        if (o.MaxConcurrency == 1 || list.Length == 1)
+        {
+            for (var i = 0; i < list.Length; i++)
+                results[i] = await LookupAsync(list[i], o, token).ConfigureAwait(false);
+            return results;
+        }
+
+        using var gate = new SemaphoreSlim(o.MaxConcurrency, o.MaxConcurrency);
+        var tasks = new Task[list.Length];
         for (var i = 0; i < list.Length; i++)
-            results[i] = await LookupAsync(list[i], options, token).ConfigureAwait(false);
+        {
+            var index = i;
+            var target = list[index];
+            tasks[index] = Task.Run(async () =>
+            {
+                await gate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    results[index] = await LookupAsync(target, o, token).ConfigureAwait(false);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }, token);
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
         return results;
     }
 
     internal static IReadOnlyList<string> OsDnsServers()
     {
+        var adapterServers = new List<string>();
         try
         {
-            return NetworkInventoryEngine.Capture()
-                .Adapters
-                .SelectMany(a => a.DnsServers)
-                .Where(s => IPAddress.TryParse(s, out var ip) && !IPAddress.IsLoopback(ip))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .OrderBy(s => IPAddress.Parse(s).AddressFamily == AddressFamily.InterNetwork ? 0 : 1)
-                .ToArray();
+            adapterServers.AddRange(
+                NetworkInventoryEngine.Capture()
+                    .Adapters
+                    .SelectMany(a => a.DnsServers));
         }
         catch (NetworkInformationException)
         {
+        }
+
+        var upstreamServers = new List<string>();
+        var etcServers = new List<string>();
+        if (OperatingSystem.IsLinux())
+        {
+            upstreamServers.AddRange(ReadResolvConfFile(SystemdUpstreamResolvConf));
+            etcServers.AddRange(ReadResolvConfFile(EtcResolvConf));
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            etcServers.AddRange(ReadResolvConfFile(EtcResolvConf));
+        }
+
+        return MergeOsDnsServers(upstreamServers, adapterServers, etcServers);
+    }
+
+    internal static IReadOnlyList<string> MergeOsDnsServers(
+        IEnumerable<string> systemdUpstream,
+        IEnumerable<string> adapterServers,
+        IEnumerable<string> etcResolvConf)
+    {
+        var ordered = new List<IPAddress>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void AddRange(IEnumerable<string> source)
+        {
+            foreach (var raw in source)
+            {
+                if (!IPAddress.TryParse(raw?.Trim(), out var ip))
+                    continue;
+                var text = ip.ToString();
+                if (seen.Add(text))
+                    ordered.Add(ip);
+            }
+        }
+
+        // On Linux with systemd-resolved, upstream servers in /run/systemd/resolve/resolv.conf come first (R-17).
+        AddRange(systemdUpstream);
+        AddRange(adapterServers);
+        AddRange(etcResolvConf);
+
+        var nonLoopback = ordered.Where(ip => !IPAddress.IsLoopback(ip)).ToList();
+        var chosen = nonLoopback.Count > 0 ? nonLoopback : ordered;
+        return chosen
+            .OrderBy(ip => ip.AddressFamily == AddressFamily.InterNetwork ? 0 : 1)
+            .Select(ip => ip.ToString())
+            .ToArray();
+    }
+
+    internal static IReadOnlyList<string> ReadResolvConfFile(string path)
+    {
+        try
+        {
+            if (!File.Exists(path))
+                return [];
+            return ParseResolvConf(File.ReadAllText(path));
+        }
+        catch (IOException)
+        {
             return [];
         }
+        catch (UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    internal static IReadOnlyList<string> ParseResolvConf(string content)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+            return [];
+
+        var servers = new List<string>();
+        using var reader = new StringReader(content);
+        string? line;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.Length == 0 || trimmed.StartsWith('#') || trimmed.StartsWith(';'))
+                continue;
+            var comment = trimmed.IndexOfAny(['#', ';']);
+            if (comment >= 0)
+                trimmed = trimmed[..comment].Trim();
+            if (!trimmed.StartsWith("nameserver", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var parts = trimmed.Split([' ', '	'], StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2)
+                continue;
+            var candidate = parts[1];
+            var pct = candidate.IndexOf('%');
+            if (pct >= 0)
+                candidate = candidate[..pct];
+            if (IPAddress.TryParse(candidate, out var ip))
+                servers.Add(ip.ToString());
+        }
+
+        return servers;
+    }
+
+    private static string? FirstOsDnsServer(int interfaceIndex, string? sourceAddress)
+    {
+        AddressFamily? requiredFamily = null;
+        if (!string.IsNullOrWhiteSpace(sourceAddress) && IPAddress.TryParse(sourceAddress.Trim(), out var srcIp))
+            requiredFamily = srcIp.AddressFamily;
+
+        if (interfaceIndex >= 1)
+        {
+            var nic = EgressBind.FindAdapter(interfaceIndex);
+            if (nic is not null)
+            {
+                var nicDns = nic.GetIPProperties().DnsAddresses
+                    .Where(ip => requiredFamily is null || ip.AddressFamily == requiredFamily.Value)
+                    .OrderBy(ip => IPAddress.IsLoopback(ip) ? 1 : 0)
+                    .ThenBy(ip => ip.AddressFamily == AddressFamily.InterNetwork ? 0 : 1)
+                    .FirstOrDefault();
+                if (nicDns is not null)
+                    return nicDns.ToString();
+            }
+        }
+
+        var all = OsDnsServers();
+        if (requiredFamily is { } fam)
+        {
+            var match = all.FirstOrDefault(s => IPAddress.TryParse(s, out var ip) && ip.AddressFamily == fam);
+            if (match is not null)
+                return match;
+        }
+
+        return all.FirstOrDefault();
     }
 
     private static string PrepareQuestion(string name, DnsRecordType type)
@@ -111,14 +274,17 @@ internal static class DnsClient
         Stopwatch started,
         CancellationToken token)
     {
+        using var timed = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timed.CancelAfter(options.Timeout);
         try
         {
             var family = options.Type == DnsRecordType.Aaaa ? AddressFamily.InterNetworkV6
                 : options.Type == DnsRecordType.A ? AddressFamily.InterNetwork
                 : AddressFamily.Unspecified;
-            var addresses = family == AddressFamily.Unspecified
-                ? await Dns.GetHostAddressesAsync(question, token).ConfigureAwait(false)
-                : await Dns.GetHostAddressesAsync(question, family, token).ConfigureAwait(false);
+            var task = family == AddressFamily.Unspecified
+                ? Dns.GetHostAddressesAsync(question, timed.Token)
+                : Dns.GetHostAddressesAsync(question, family, timed.Token);
+            var addresses = await task.WaitAsync(options.Timeout, token).ConfigureAwait(false);
             var answers = addresses
                 .Where(a => options.Type != DnsRecordType.A || a.AddressFamily == AddressFamily.InterNetwork)
                 .Where(a => options.Type != DnsRecordType.Aaaa || a.AddressFamily == AddressFamily.InterNetworkV6)
@@ -130,6 +296,14 @@ internal static class DnsClient
                 .ToArray();
             var rcode = answers.Length == 0 ? DnsRcode.NxDomain : DnsRcode.NoError;
             return new DnsLookupResult(question, options.Type, null, rcode, false, false, started.Elapsed, answers);
+        }
+        catch (TimeoutException)
+        {
+            return new DnsLookupResult(question, options.Type, null, DnsRcode.Timeout, false, false, started.Elapsed, []);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            return new DnsLookupResult(question, options.Type, null, DnsRcode.Timeout, false, false, started.Elapsed, []);
         }
         catch (SocketException)
         {
@@ -145,14 +319,18 @@ internal static class DnsClient
     {
         var server = options.Server;
         if (string.IsNullOrWhiteSpace(server))
-            server = FirstOsDnsServer() ?? "127.0.0.1";
+            server = FirstOsDnsServer(options.InterfaceIndex, options.SourceAddress) ?? "127.0.0.1";
 
         if (!IPAddress.TryParse(server, out var serverIp))
         {
             try
             {
                 var resolved = await Dns.GetHostAddressesAsync(server, token).ConfigureAwait(false);
-                serverIp = resolved.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
+                AddressFamily? srcFam = !string.IsNullOrWhiteSpace(options.SourceAddress) && IPAddress.TryParse(options.SourceAddress.Trim(), out var sip)
+                    ? sip.AddressFamily
+                    : null;
+                serverIp = (srcFam is { } f ? resolved.FirstOrDefault(a => a.AddressFamily == f) : null)
+                    ?? resolved.FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork)
                     ?? resolved.FirstOrDefault();
             }
             catch (SocketException)
@@ -164,27 +342,49 @@ internal static class DnsClient
         if (serverIp is null)
             return new DnsLookupResult(question, options.Type, server, DnsRcode.Failed, false, false, started.Elapsed, []);
 
+        // R-16: SourceAddress family mismatch with server is ArgumentException.
+        if (!string.IsNullOrWhiteSpace(options.SourceAddress)
+            && IPAddress.TryParse(options.SourceAddress.Trim(), out var sourceIp)
+            && sourceIp.AddressFamily != serverIp.AddressFamily)
+        {
+            throw new ArgumentException(
+                $"SourceAddress family ({sourceIp.AddressFamily}) does not match DNS server family ({serverIp.AddressFamily}).",
+                nameof(options));
+        }
+
         var id = (ushort)Random.Shared.Next(1, ushort.MaxValue);
         var query = EncodeQuery(id, question, options.Type, options.RecursionDesired);
         try
         {
-            var (udp, truncated) = await UdpExchangeAsync(serverIp, options.Port, query, options.Timeout, token).ConfigureAwait(false);
+            var (udp, truncated) = await UdpExchangeAsync(serverIp, options.Port, query, options.Timeout, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false);
             var usedTcp = false;
             var message = udp;
             if (!truncated && (udp.Length < 4 || (udp[2] & 0x02) == 0))
                 return Parse(question, options.Type, server, message, usedTcp, started.Elapsed, expectedId: id);
-            message = await TcpExchangeAsync(serverIp, options.Port, query, options.Timeout, token).ConfigureAwait(false);
+            message = await TcpExchangeAsync(serverIp, options.Port, query, options.Timeout, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false);
             usedTcp = true;
 
             return Parse(question, options.Type, server, message, usedTcp, started.Elapsed, expectedId: id);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return new DnsLookupResult(question, options.Type, server, DnsRcode.Timeout, false, false, started.Elapsed, []);
         }
         catch (TimeoutException)
         {
             return new DnsLookupResult(question, options.Type, server, DnsRcode.Timeout, false, false, started.Elapsed, []);
+        }
+        catch (EndOfStreamException)
+        {
+            return new DnsLookupResult(question, options.Type, server, DnsRcode.Failed, false, true, started.Elapsed, []);
+        }
+        catch (IOException)
+        {
+            return new DnsLookupResult(question, options.Type, server, DnsRcode.Failed, false, true, started.Elapsed, []);
         }
         catch (SocketException ex) when (ex.SocketErrorCode is SocketError.ConnectionRefused or SocketError.TimedOut or SocketError.ConnectionReset)
         {
@@ -196,8 +396,6 @@ internal static class DnsClient
             return new DnsLookupResult(question, options.Type, server, DnsRcode.Failed, false, false, started.Elapsed, []);
         }
     }
-
-    private static string? FirstOsDnsServer() => OsDnsServers().FirstOrDefault();
 
     internal static byte[] EncodeQuery(ushort id, string qname, DnsRecordType type, bool rd)
     {
@@ -259,9 +457,12 @@ internal static class DnsClient
         int port,
         byte[] query,
         TimeSpan timeout,
+        int interfaceIndex,
+        string? sourceAddress,
         CancellationToken token)
     {
         using var udp = new UdpClient(server.AddressFamily);
+        EgressBind.Apply(udp.Client, interfaceIndex, sourceAddress);
         udp.Client.ReceiveTimeout = (int)timeout.TotalMilliseconds;
         var expected = new IPEndPoint(server, port);
         await udp.SendAsync(query, expected, token).ConfigureAwait(false);
@@ -289,34 +490,44 @@ internal static class DnsClient
         }
     }
 
-    private static async Task<byte[]> TcpExchangeAsync(
+    internal static async Task<byte[]> TcpExchangeAsync(
         IPAddress server,
         int port,
         byte[] query,
         TimeSpan timeout,
+        int interfaceIndex,
+        string? sourceAddress,
         CancellationToken token)
     {
         using var tcp = new TcpClient(server.AddressFamily);
+        EgressBind.Apply(tcp.Client, interfaceIndex, sourceAddress);
         using var timed = CancellationTokenSource.CreateLinkedTokenSource(token);
         timed.CancelAfter(timeout);
-        await tcp.ConnectAsync(server, port, timed.Token).ConfigureAwait(false);
-        if (!IsExpectedDnsPeer(tcp.Client.RemoteEndPoint, server, port))
+        try
         {
-            NetworkLog.DnsPeerMismatch("tcp peer mismatch", fatal: true);
-            throw new SocketException((int)SocketError.HostUnreachable);
-        }
+            await tcp.ConnectAsync(server, port, timed.Token).ConfigureAwait(false);
+            if (!IsExpectedDnsPeer(tcp.Client.RemoteEndPoint, server, port))
+            {
+                NetworkLog.DnsPeerMismatch("tcp peer mismatch", fatal: true);
+                throw new SocketException((int)SocketError.HostUnreachable);
+            }
 
-        var stream = tcp.GetStream();
-        var prefix = new byte[2 + query.Length];
-        BinaryPrimitives.WriteUInt16BigEndian(prefix, (ushort)query.Length);
-        Buffer.BlockCopy(query, 0, prefix, 2, query.Length);
-        await stream.WriteAsync(prefix, timed.Token).ConfigureAwait(false);
-        var lenBuf = new byte[2];
-        await ReadExactAsync(stream, lenBuf, timed.Token).ConfigureAwait(false);
-        var len = BinaryPrimitives.ReadUInt16BigEndian(lenBuf);
-        var body = new byte[len];
-        await ReadExactAsync(stream, body, timed.Token).ConfigureAwait(false);
-        return body;
+            var stream = tcp.GetStream();
+            var prefix = new byte[2 + query.Length];
+            BinaryPrimitives.WriteUInt16BigEndian(prefix, (ushort)query.Length);
+            Buffer.BlockCopy(query, 0, prefix, 2, query.Length);
+            await stream.WriteAsync(prefix, timed.Token).ConfigureAwait(false);
+            var lenBuf = new byte[2];
+            await ReadExactAsync(stream, lenBuf, timed.Token).ConfigureAwait(false);
+            var len = BinaryPrimitives.ReadUInt16BigEndian(lenBuf);
+            var body = new byte[len];
+            await ReadExactAsync(stream, body, timed.Token).ConfigureAwait(false);
+            return body;
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new TimeoutException("DNS TCP exchange timed out.");
+        }
     }
 
     private static async Task ReadExactAsync(Stream stream, byte[] buffer, CancellationToken token)
@@ -402,7 +613,7 @@ internal static class DnsClient
                 DnsRecordType.Mx when length >= 2 =>
                     BinaryPrimitives.ReadUInt16BigEndian(message.AsSpan(offset)) + " " + ReadNameAt(message, offset + 2),
                 DnsRecordType.Txt => DecodeTxt(message, offset, length),
-                DnsRecordType.Soa => ReadNameAt(message, offset),
+                DnsRecordType.Soa => DecodeSoa(message, offset, length),
                 DnsRecordType.Srv when length >= 6 =>
                     $"{BinaryPrimitives.ReadUInt16BigEndian(message.AsSpan(offset))} {BinaryPrimitives.ReadUInt16BigEndian(message.AsSpan(offset + 2))} {BinaryPrimitives.ReadUInt16BigEndian(message.AsSpan(offset + 4))} {ReadNameAt(message, offset + 6)}",
                 _ => Convert.ToHexString(message.AsSpan(offset, length))
@@ -412,6 +623,24 @@ internal static class DnsClient
         {
             return Convert.ToHexString(message.AsSpan(offset, Math.Min(length, message.Length - offset)));
         }
+    }
+
+    private static string DecodeSoa(byte[] message, int offset, int length)
+    {
+        var end = offset + length;
+        var pos = offset;
+        var mname = ReadName(message, ref pos, 0);
+        if (pos >= end)
+            return mname;
+        var rname = ReadName(message, ref pos, 0);
+        if (pos + 20 > end)
+            return $"{mname} {rname}".Trim();
+        var serial = BinaryPrimitives.ReadUInt32BigEndian(message.AsSpan(pos, 4));
+        var refresh = BinaryPrimitives.ReadUInt32BigEndian(message.AsSpan(pos + 4, 4));
+        var retry = BinaryPrimitives.ReadUInt32BigEndian(message.AsSpan(pos + 8, 4));
+        var expire = BinaryPrimitives.ReadUInt32BigEndian(message.AsSpan(pos + 12, 4));
+        var minimum = BinaryPrimitives.ReadUInt32BigEndian(message.AsSpan(pos + 16, 4));
+        return $"{mname} {rname} {serial} {refresh} {retry} {expire} {minimum}";
     }
 
     private static string DecodeTxt(byte[] message, int offset, int length)
