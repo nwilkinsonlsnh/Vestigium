@@ -56,7 +56,11 @@ public sealed record PrefixBlock(
     string BinaryMask,
     TraditionalClass TraditionalClass,
     AddressKind Kind,
-    string? PtrHint);
+    string? PtrHint)
+{
+    public string LastAddress { get; init; } = "";
+    public IReadOnlyList<string> PtrZones { get; init; } = [];
+}
 
 public sealed record PrefixPlan(
     PrefixBlock Parent,
@@ -66,9 +70,18 @@ public sealed record PrefixPlan(
     IReadOnlyList<PrefixBlock> Networks,
     IReadOnlyList<PrefixBlock> Unused);
 
+public sealed record HostPage(
+    string Cidr,
+    BigInteger Offset,
+    BigInteger TotalHosts,
+    IReadOnlyList<string> Hosts,
+    bool HasMore);
+
 public sealed class SubnetQuery
 {
     public int MaxList { get; set; } = 1024;
     public bool CountNetworkAndBroadcast { get; set; }
     public bool PackLargestFirst { get; set; } = true;
+    public bool LimitToRequested { get; set; }
+    public BigInteger? NetworkCount { get; set; }
 }

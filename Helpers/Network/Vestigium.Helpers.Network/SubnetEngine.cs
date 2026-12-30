@@ -8,6 +8,8 @@ namespace Vestigium.Helpers.Network;
 
 internal static class SubnetEngine
 {
+    private const int MaxPtrZones = 128;
+
     public static AddressClass Classify(string address)
     {
         var ip = ParseIp(address);
@@ -36,14 +38,25 @@ internal static class SubnetEngine
             throw new ArgumentException("Dotted subnet masks are IPv4 only.", nameof(dottedMask));
         }
 
-        if (IPAddress.TryParse(dottedMask, out var mask) && mask.AddressFamily == AddressFamily.InterNetwork)
-            return Describe(ip, Ipv4Prefix.PrefixFromMask(mask), Format(ip));
-        HelperLog.Reject(HelperLog.AppIds.Network, Subcat(), nameof(DescribeMask), "mask unparsable");
-        throw new ArgumentException("Subnet mask is not a valid IPv4 address.", nameof(dottedMask));
+        if (!IPAddress.TryParse(dottedMask, out var mask) || mask.AddressFamily != AddressFamily.InterNetwork)
+        {
+            HelperLog.Reject(HelperLog.AppIds.Network, Subcat(), nameof(DescribeMask), "mask unparsable");
+            throw new ArgumentException("Subnet mask is not a valid IPv4 address.", nameof(dottedMask));
+        }
 
+        if (!Ipv4Prefix.IsContiguous(mask))
+        {
+            HelperLog.Reject(HelperLog.AppIds.Network, Subcat(), nameof(DescribeMask), "mask non-contiguous");
+            throw new ArgumentException("Subnet mask bits must be contiguous.", nameof(dottedMask));
+        }
+
+        return Describe(ip, Ipv4Prefix.PrefixFromMask(mask), Format(ip));
     }
 
     public static PrefixPlan PlanByHosts(string parentCidr, int minimumHosts, SubnetQuery? query)
+        => PlanByHosts(parentCidr, new BigInteger(minimumHosts), query);
+
+    public static PrefixPlan PlanByHosts(string parentCidr, BigInteger minimumHosts, SubnetQuery? query)
     {
         if (minimumHosts < 1)
         {
@@ -53,10 +66,14 @@ internal static class SubnetEngine
 
         var parent = Describe(parentCidr);
         var q = Query(query);
-        return Split(parent, PrefixForHosts(parent, minimumHosts, q.CountNetworkAndBroadcast), q, $"hosts>={minimumHosts}");
+        var childPrefix = PrefixForHosts(parent, minimumHosts, q.CountNetworkAndBroadcast);
+        return Split(parent, childPrefix, q, $"hosts>={minimumHosts}", q.NetworkCount);
     }
 
     public static PrefixPlan PlanByNetworks(string parentCidr, int minimumNetworks, SubnetQuery? query)
+        => PlanByNetworks(parentCidr, new BigInteger(minimumNetworks), query);
+
+    public static PrefixPlan PlanByNetworks(string parentCidr, BigInteger minimumNetworks, SubnetQuery? query)
     {
         if (minimumNetworks < 1)
         {
@@ -69,7 +86,8 @@ internal static class SubnetEngine
         var child = parent.PrefixLength + BitsForCount(minimumNetworks);
         if (child > Width(parent.Family))
             TooSmall(parent, $"networks>={minimumNetworks}");
-        return Split(parent, child, q, $"networks>={minimumNetworks}");
+        BigInteger? limit = q.LimitToRequested ? minimumNetworks : q.NetworkCount;
+        return Split(parent, child, q, $"networks>={minimumNetworks}", limit);
     }
 
     public static PrefixPlan SplitPrefix(string parentCidr, int childPrefix, SubnetQuery? query)
@@ -77,16 +95,29 @@ internal static class SubnetEngine
         var parent = Describe(parentCidr);
         var q = Query(query);
         if (childPrefix >= parent.PrefixLength && childPrefix <= Width(parent.Family))
-            return Split(parent, childPrefix, q, $"split=/{childPrefix}");
+            return Split(parent, childPrefix, q, $"split=/{childPrefix}", q.NetworkCount);
         HelperLog.Reject(HelperLog.AppIds.Network, Subcat(), nameof(SplitPrefix), $"child={childPrefix} parent={parent.PrefixLength}");
         throw new ArgumentOutOfRangeException(nameof(childPrefix), "Child prefix must be between the parent prefix and the address width.");
-
     }
 
     public static PrefixPlan SplitByCount(string parentCidr, int count, SubnetQuery? query)
         => PlanByNetworks(parentCidr, count, query);
 
     public static PrefixPlan PackVlsm(string parentCidr, IReadOnlyList<int>? hostNeeds, SubnetQuery? query)
+    {
+        if (hostNeeds is null || hostNeeds.Count == 0)
+        {
+            HelperLog.Reject(HelperLog.AppIds.Network, Subcat(), nameof(PackVlsm), "empty VLSM list");
+            throw new ArgumentException("VLSM needs at least one host count.", nameof(hostNeeds));
+        }
+
+        var bigNeeds = new BigInteger[hostNeeds.Count];
+        for (var i = 0; i < hostNeeds.Count; i++)
+            bigNeeds[i] = hostNeeds[i];
+        return PackVlsm(parentCidr, bigNeeds, query);
+    }
+
+    public static PrefixPlan PackVlsm(string parentCidr, IReadOnlyList<BigInteger>? hostNeeds, SubnetQuery? query)
     {
         if (hostNeeds is null || hostNeeds.Count == 0)
         {
@@ -105,6 +136,8 @@ internal static class SubnetEngine
         var parentEnd = parentStart + (BigInteger.One << (width - parent.PrefixLength));
         var cursor = parentStart;
         var packed = new List<PrefixBlock>();
+        var unused = new List<PrefixBlock>();
+
         foreach (var need in needs)
         {
             if (need < 1)
@@ -118,11 +151,18 @@ internal static class SubnetEngine
             var aligned = AlignUp(cursor, blockSize);
             if (aligned + blockSize > parentEnd)
                 TooSmall(parent, $"vlsm need={need}");
+
+            // R-10: record alignment gaps in Unused.
+            if (aligned > cursor && unused.Count < q.MaxList)
+                unused.AddRange(GreedyRemainders(parent.Family, cursor, aligned, q.MaxList - unused.Count));
+
             packed.Add(FromNetwork(parent.Family, aligned, childPrefix, null));
             cursor = aligned + blockSize;
         }
 
-        var unused = GreedyRemainders(parent.Family, cursor, parentEnd, q.MaxList);
+        if (cursor < parentEnd && unused.Count < q.MaxList)
+            unused.AddRange(GreedyRemainders(parent.Family, cursor, parentEnd, q.MaxList - unused.Count));
+
         NetworkLog.Success(Subcat(), $"vlsm parent={parent.Network}/{parent.PrefixLength} packed={packed.Count} unused={unused.Count}");
         return new PrefixPlan(parent, "vlsm", packed[0].PrefixLength, packed.Count, packed, unused);
     }
@@ -210,19 +250,37 @@ internal static class SubnetEngine
         return next >= (BigInteger.One << width) ? null : FromNetwork(block.Family, next, block.PrefixLength, null);
     }
 
-    private static PrefixPlan Split(PrefixBlock parent, int childPrefix, SubnetQuery query, string rule)
+    private static PrefixPlan Split(PrefixBlock parent, int childPrefix, SubnetQuery query, string rule, BigInteger? limit)
     {
         var width = Width(parent.Family);
         var extra = childPrefix - parent.PrefixLength;
-        var total = BigInteger.One << extra;
+        var available = BigInteger.One << extra;
+        BigInteger allocated = available;
+
+        if (limit is { } requested)
+        {
+            if (requested < 1)
+                throw new ArgumentOutOfRangeException(nameof(query), "NetworkCount must be at least 1.");
+            if (requested > available)
+                TooSmall(parent, $"{rule} count={requested}");
+            allocated = requested;
+        }
+
         var start = ToInt(ParseIp(parent.Network));
+        var parentEnd = start + (BigInteger.One << (width - parent.PrefixLength));
         var step = BigInteger.One << (width - childPrefix);
-        var take = (int)BigInteger.Min(total, query.MaxList);
+        var take = (int)BigInteger.Min(allocated, query.MaxList);
         var rows = new List<PrefixBlock>(take);
         for (var i = 0; i < take; i++)
             rows.Add(FromNetwork(parent.Family, start + step * i, childPrefix, null));
-        NetworkLog.Success(Subcat(), $"{rule} parent={parent.Network}/{parent.PrefixLength} child=/{childPrefix} total={total} listed={rows.Count}");
-        return new PrefixPlan(parent, rule, childPrefix, total, rows, []);
+
+        var allocatedEnd = start + step * allocated;
+        var unused = allocatedEnd < parentEnd
+            ? GreedyRemainders(parent.Family, allocatedEnd, parentEnd, query.MaxList)
+            : [];
+
+        NetworkLog.Success(Subcat(), $"{rule} parent={parent.Network}/{parent.PrefixLength} child=/{childPrefix} total={allocated} listed={rows.Count} unused={unused.Count}");
+        return new PrefixPlan(parent, rule, childPrefix, allocated, rows, unused);
     }
 
     private static PrefixBlock Describe(IPAddress ip, int prefix, string? original)
@@ -238,7 +296,7 @@ internal static class SubnetEngine
         var last = network + size - 1;
         var networkIp = ToIp(family, network);
         var lastIp = ToIp(family, last);
-        string? mask = null, wildcard = null, broadcast = null, firstUsable, lastUsable;
+        string? mask, wildcard, broadcast = null, firstUsable, lastUsable;
         BigInteger usable;
         var hostRoute = prefix == width;
         var p2P = family == AddressFamily.InterNetwork && prefix == 31 || family == AddressFamily.InterNetworkV6 && prefix == 127;
@@ -268,25 +326,124 @@ internal static class SubnetEngine
         }
         else
         {
+            // R-14: IPv6 SubnetMask and WildcardMask in IPv6 notation.
+            var maskInt = PrefixMask(128, prefix);
+            var full = (BigInteger.One << 128) - 1;
+            var wildInt = full ^ maskInt;
+            mask = ToIp(AddressFamily.InterNetworkV6, maskInt).ToString();
+            wildcard = ToIp(AddressFamily.InterNetworkV6, wildInt).ToString();
             firstUsable = networkIp.ToString();
             lastUsable = lastIp.ToString();
             usable = size;
         }
 
-        // PTR is only filled for IPv4 /24. Other IPv4 prefixes and IPv6 stay null.
-        // Do not switch exhaustively on AddressFamily: InterNetwork with prefix != 24
-        // is valid and must not throw.
-        string? ptr = null;
-        if (family == AddressFamily.InterNetwork && prefix == 24)
-        {
-            var b = networkIp.GetAddressBytes();
-            ptr = $"{b[2]}.{b[1]}.{b[0]}.in-addr.arpa";
-        }
+        var (ptrHint, ptrZones) = BuildPtr(family, network, prefix);
 
-        return new PrefixBlock(family, original, networkIp.ToString(), prefix, mask, wildcard, broadcast, firstUsable, lastUsable, size, usable, hostRoute, p2P, BinaryMask(family, prefix), ClassOf(networkIp), KindOf(networkIp), ptr);
+        return new PrefixBlock(
+            family,
+            original,
+            networkIp.ToString(),
+            prefix,
+            mask,
+            wildcard,
+            broadcast,
+            firstUsable,
+            lastUsable,
+            size,
+            usable,
+            hostRoute,
+            p2P,
+            BinaryMask(family, prefix),
+            ClassOf(networkIp),
+            KindOf(networkIp),
+            ptrHint)
+        {
+            LastAddress = lastIp.ToString(),
+            PtrZones = ptrZones
+        };
     }
 
-    private static int PrefixForHosts(PrefixBlock parent, int hosts, bool countNetworkAndBroadcast)
+    internal static (string PtrHint, IReadOnlyList<string> PtrZones) BuildPtr(AddressFamily family, BigInteger network, int prefix)
+    {
+        if (family == AddressFamily.InterNetwork)
+        {
+            if (prefix == 0)
+                return ("in-addr.arpa", ["in-addr.arpa"]);
+
+            var octets = prefix / 8;
+            var hint = FormatIpv4Ptr(ToIp(family, network).GetAddressBytes(), octets);
+
+            if (prefix % 8 == 0)
+                return (hint, [hint]);
+
+            var nextOctets = octets + 1;
+            var nextPrefix = nextOctets * 8;
+            var count = 1 << (nextPrefix - prefix);
+            var take = Math.Min(count, MaxPtrZones);
+            var step = BigInteger.One << (32 - nextPrefix);
+            var zones = new List<string>(take);
+            for (var i = 0; i < take; i++)
+            {
+                var subIp = ToIp(family, network + step * i);
+                zones.Add(FormatIpv4Ptr(subIp.GetAddressBytes(), nextOctets));
+            }
+
+            return (hint, zones);
+        }
+        else
+        {
+            if (prefix == 0)
+                return ("ip6.arpa", ["ip6.arpa"]);
+
+            var nibbles = prefix / 4;
+            var hint = FormatIpv6Ptr(ToIp(family, network).GetAddressBytes(), nibbles);
+
+            if (prefix % 4 == 0)
+                return (hint, [hint]);
+
+            var nextNibbles = nibbles + 1;
+            var nextPrefix = nextNibbles * 4;
+            var count = 1 << (nextPrefix - prefix);
+            var take = Math.Min(count, MaxPtrZones);
+            var step = BigInteger.One << (128 - nextPrefix);
+            var zones = new List<string>(take);
+            for (var i = 0; i < take; i++)
+            {
+                var subIp = ToIp(family, network + step * i);
+                zones.Add(FormatIpv6Ptr(subIp.GetAddressBytes(), nextNibbles));
+            }
+
+            return (hint, zones);
+        }
+    }
+
+    private static string FormatIpv4Ptr(byte[] bytes, int octetCount)
+    {
+        if (octetCount <= 0)
+            return "in-addr.arpa";
+        var parts = new string[octetCount];
+        for (var i = 0; i < octetCount; i++)
+            parts[i] = bytes[octetCount - 1 - i].ToString(CultureInfo.InvariantCulture);
+        return string.Join('.', parts) + ".in-addr.arpa";
+    }
+
+    private static string FormatIpv6Ptr(byte[] bytes, int nibbleCount)
+    {
+        if (nibbleCount <= 0)
+            return "ip6.arpa";
+        var chars = new char[nibbleCount * 2];
+        var pos = 0;
+        for (var i = nibbleCount - 1; i >= 0; i--)
+        {
+            var b = bytes[i / 2];
+            var nib = (i % 2 == 0) ? (b >> 4) & 0xF : b & 0xF;
+            chars[pos++] = (char)(nib < 10 ? '0' + nib : 'a' + (nib - 10));
+            chars[pos++] = '.';
+        }
+        return new string(chars) + "ip6.arpa";
+    }
+
+    private static int PrefixForHosts(PrefixBlock parent, BigInteger hosts, bool countNetworkAndBroadcast)
     {
         var width = Width(parent.Family);
         for (var prefix = width; prefix >= parent.PrefixLength; prefix--)
@@ -335,14 +492,12 @@ internal static class SubnetEngine
     private static SubnetQuery Query(SubnetQuery? query)
     {
         var q = query ?? new SubnetQuery();
-        switch (q.MaxList)
+        if (q.MaxList < 1)
         {
-            case < 1:
-                HelperLog.Reject(HelperLog.AppIds.Network, Subcat(), nameof(Query), $"MaxList={q.MaxList}");
-                throw new ArgumentOutOfRangeException(nameof(query), "MaxList must be at least 1.");
-            default:
-                return q;
+            HelperLog.Reject(HelperLog.AppIds.Network, Subcat(), nameof(Query), $"MaxList={q.MaxList}");
+            throw new ArgumentOutOfRangeException(nameof(query), "MaxList must be at least 1.");
         }
+        return q;
     }
 
     private static (IPAddress ip, int prefix) ParseCidr(string cidr)
@@ -407,34 +562,22 @@ internal static class SubnetEngine
             return Kind6(ip);
 
         var v = ToUint(ip);
-
-        // Map mutually exclusive CIDR ranges. 
-        // It short-circuits, preventing unnecessary bitwise operations once matched.
         var kind = v switch
         {
             0 => AddressKind.Unspecified,
             0xFFFFFFFFu => AddressKind.Broadcast,
-
             _ when (v & 0xF0000000) == 0xE0000000 => AddressKind.Multicast,
             _ when (v & 0xFF000000) == 0x7F000000 => AddressKind.Loopback,
-
-            // RFC1918: 10.x.x.x/8, 172.16.x.x/12, 192.168.x.x/16
             _ when (v & 0xFF000000) == 0x0A000000 => AddressKind.Rfc1918,
             _ when (v & 0xFFF00000) == 0xAC100000 => AddressKind.Rfc1918,
             _ when (v & 0xFFFF0000) == 0xC0A80000 => AddressKind.Rfc1918,
-
             _ when (v & 0xFFFF0000) == 0xA9FE0000 => AddressKind.LinkLocal,
             _ when (v & 0xFFC00000) == 0x64400000 => AddressKind.Cgnat,
             _ when (v & 0xFFFE0000) == 0xC6120000 => AddressKind.Benchmark,
-
-            // Group all identical masks using the 'or' pattern
-            _ when (v & 0xFFFFFF00) is 0xC0000200 or 0xC6336400 or 0xCB007100 or 0xC0000000
-                => AddressKind.Documentation,
-
+            _ when (v & 0xFFFFFF00) is 0xC0000200 or 0xC6336400 or 0xCB007100 or 0xC0000000 => AddressKind.Documentation,
             _ => AddressKind.None
         };
 
-        // Append Unicast if the address is not explicitly non-unicast
         if ((kind & (AddressKind.Multicast | AddressKind.Broadcast | AddressKind.Unspecified)) == 0)
             kind |= AddressKind.Unicast;
 
@@ -459,10 +602,10 @@ internal static class SubnetEngine
 
     private static int Width(AddressFamily family) => family == AddressFamily.InterNetwork ? 32 : 128;
 
-    private static int BitsForCount(int count)
+    private static int BitsForCount(BigInteger count)
     {
         var bits = 0;
-        var slots = 1;
+        var slots = BigInteger.One;
         while (slots < count)
         {
             bits++;
