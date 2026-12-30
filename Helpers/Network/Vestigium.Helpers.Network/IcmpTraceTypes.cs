@@ -25,6 +25,28 @@ public sealed class IcmpTraceOptions
     public int InterfaceIndex { get; set; }
     public string? SourceAddress { get; set; }
     public RouteFamily Family { get; set; } = RouteFamily.All;
+    public bool ResolveNames { get; set; } = true;
+    public bool AllProbes { get; set; }
+    public Action<IcmpTraceHop>? OnHop { get; set; }
+
+    internal IcmpTraceOptions Clone() => new()
+    {
+        MaxHops = MaxHops,
+        ProbesPerHop = ProbesPerHop,
+        ParallelHops = ParallelHops,
+        Timeout = Timeout,
+        BufferSize = BufferSize,
+        PreferUdp = PreferUdp,
+        Protocol = Protocol,
+        SecondPass = SecondPass,
+        TcpPort = TcpPort,
+        InterfaceIndex = InterfaceIndex,
+        SourceAddress = SourceAddress,
+        Family = Family,
+        ResolveNames = ResolveNames,
+        AllProbes = AllProbes,
+        OnHop = OnHop
+    };
 }
 
 public sealed record IcmpTraceProbe(
@@ -53,4 +75,8 @@ public sealed record IcmpTraceResult(
     bool Reached,
     ProbeProtocol ProbeProtocol,
     int HopCount,
-    IReadOnlyList<IcmpTraceHop> Hops);
+    IReadOnlyList<IcmpTraceHop> Hops)
+{
+    public bool NeedsElevation { get; init; }
+    public bool ElevationSuggested { get; init; }
+}

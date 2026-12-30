@@ -37,4 +37,10 @@ public static partial class NetworkHelper
         cancellation.ThrowIfCancellationRequested();
         return await Task.Run(GetNetBiosStats, cancellation).ConfigureAwait(false);
     }
+
+    public static IAsyncEnumerable<IcmpTraceHop> TraceStream(
+        string target,
+        IcmpTraceOptions? options = null,
+        CancellationToken cancellationToken = default)
+        => IcmpTraceEngine.StreamAsync(target, options, cancellationToken);
 }
