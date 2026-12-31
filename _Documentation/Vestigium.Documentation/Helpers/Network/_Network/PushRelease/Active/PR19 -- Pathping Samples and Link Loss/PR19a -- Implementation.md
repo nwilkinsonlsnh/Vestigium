@@ -15,7 +15,7 @@
 This change is designed against `main` at `22152b3`, which contains Helpers.Network PR18. It is implemented on `feature/PR19-Pathping-Samples-and-Link-Loss`.
 
 - `NetworkHelper` stays the only façade.
-- The same code runs on Windows, Linux and macOS. The Windows event-based ICMP path from PR18 stays as it is.
+- The same code runs on Windows, Linux and macOS. The Windows event-based ICMP path from PR18 stays as it is and is also used by the new echo series.
 
 ## 1. Parts
 
@@ -26,11 +26,13 @@ The parts are the same as in section 8 of `PR19 -- Requirements.md`.
 | PR19.01 | Vestigium.Helpers.Network | Review and squash-merge this documentation into `main`. |
 | PR19.02 | Vestigium.Helpers.Network | Record ordered per-sample data for ICMP, UDP and TCP, raise the sample limit to 1,000, keep fractional-millisecond scheduling, and record phase timings and sample spans, enforce the minimum interval of 1 ms, and set the new defaults (R-01 to R-11, R-28 to R-33, R-35, R-36). |
 | PR19.03 | Vestigium.Helpers.Network | Compute link loss between consecutive answering hops and add the hop status and rate-limit flag (R-12 to R-18). |
-| PR19.04 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Forward the exact interval to the elevated helper, accept 1,000 samples and enforce the minimum interval in helper validation, and return samples and the new hop fields (R-19 to R-23, R-35). |
-| PR19.05 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR19 tests, update existing tests for the new limits, link loss and versions, and run the tests from source on Windows, Linux and macOS (R-24). |
-| PR19.06 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Set 2.6.0 and 1.4.0, document the breaking change, and update the package notes, READMEs and living documents. The slice folder stays in `Active` until the user moves it (R-25). |
-| PR19.07 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.6.0, then `Vestigium.Helpers.Network.Elevated` 1.4.0, with vNugetPub (R-26). |
-| PR19.08 | Vestigium.Suite | After 2.6.0 and 1.4.0 are published, update the open vPathPing PR01 (Suite PR #76) with ping rate, statistics, duration format, hop statuses and the export-locked message (R-27). |
+| PR19.04 | Vestigium.Helpers.Network | Add `NetworkHelper.IcmpEchoSeries`: paced, non-blocking pings to one target, ordered results, live callbacks, timings, cancellation, `MaxDuration` and flood limits. Make the Linux `SendSampleAsync` wait non-blocking (R-37 to R-47). |
+| PR19.05 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Forward the exact interval to the elevated helper, accept 1,000 samples and enforce the minimum interval in helper validation, and return samples and the new hop fields. Add the elevated `IcmpEchoSeries` operation with live results and the same flood limits (R-19 to R-23, R-35, R-48 to R-52). |
+| PR19.06 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR19 tests, including the paced echo series tests and the Windows timing test, update existing tests for the new limits, link loss and versions, and run the tests from source on Windows, Linux and macOS (R-24). |
+| PR19.07 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Set 2.6.0 and 1.4.0, document the breaking change, and update the package notes, READMEs and living documents. The slice folder stays in `Active` until the user moves it (R-25). |
+| PR19.08 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.6.0, then `Vestigium.Helpers.Network.Elevated` 1.4.0, with vNugetPub (R-26). |
+| PR19.09 | Vestigium.Suite | After 2.6.0 and 1.4.0 are published, update the open vPathPing PR01 (Suite PR #76) with ping rate, statistics, duration format, hop statuses and the export-locked message (R-27, S-01 to S-13). |
+| PR19.10 | Vestigium.Suite | After 2.6.0 and 1.4.0 are published, and after the Console slice for required time units and case-insensitive options, Ping PR06 (Suite PR #77) adds vPing `--ping-rate` using `IcmpEchoSeries` (R-27, S-14 to S-16). This can be done independently of PR19.09. |
 
 ## 2. Types (PR19.02, PR19.03)
 
@@ -84,7 +86,7 @@ The final hop list is already in TTL order. Keep that invariant.
 
 Set the link loss passed to new `PathpingHop` constructions in `PathpingEngine` to `null`, so callbacks and progress frames carry `null` before the final calculation.
 
-## 5. Elevated Helper (PR19.04)
+## 5. Elevated Helper (PR19.05)
 
 1. Add `public long? SampleIntervalTicks { get; init; }` to `PathpingElevationRequest` in `NetworkElevation.cs`, with an XML comment.
 2. In `PathpingEngine.RunElevatedAsync`, set `SampleIntervalTicks = options.SampleInterval.Ticks`.
@@ -95,7 +97,7 @@ Set the link loss passed to new `PathpingHop` constructions in `PathpingEngine` 
 
 No change to `ElevationFrame` limits or to the protocol version is needed.
 
-## 6. Phase Timings (PR19.02, PR19.04)
+## 6. Phase Timings (PR19.02, PR19.05)
 
 1. Create one internal, thread-safe timing record at the start of each local `PathpingEngine.RunAsync`, using the existing `started` stopwatch.
 2. In `RunWalkAsync`, record discovery start immediately before `walkJob.RunAsync` and discovery end in a `finally` block, before writing `WalkFinishedEvent`.
@@ -122,6 +124,59 @@ public TimeSpan? SampleSpan => SampleDetails.Count == 0
 4. In `OperationDispatcher`, catch that `ArgumentOutOfRangeException` around `RequestValidator.ValidatePathping` and throw `ElevationException("InvalidInput", ...)` with the message, without the parameter-name suffix.
 5. Keep the scheduler's handling of a single sample with interval zero.
 
-## 8. Versions (PR19.06)
+## 8. Paced Echo Series (PR19.04)
+
+1. Add the types in section 3.8 of `PR19 -- Requirements.md` to a new `IcmpEchoSeriesTypes.cs`. Copy `Echos` into a read-only array when the result is created or deserialized, as `PathpingHop.SampleDetails` does.
+2. Add `NetworkHelper.IcmpEchoSeries` next to `IcmpEcho`, and a new internal `IcmpEchoSeriesEngine.cs`. Use job ID `icmp-series-` + `HelperLog.NewId()` and job kind `icmpEchoSeries`. Validate and copy the options when creating the job and again when starting it.
+3. Start the total stopwatch at the beginning of the run. Link the caller's token with a `CancellationTokenSource` for `MaxDuration`. Resolve the target and perform the permission check in R-48 before starting a separate schedule stopwatch.
+4. For echo i from 1 to `Count`, wait asynchronously until the schedule time reaches (i − 1) × `Interval`, using `TimeSpan.FromTicks`. Split long waits into waits of at most one day. Apply R-45 using a record of actual send times. Check cancellation and `MaxDuration` immediately before each send.
+5. Record the send time and start `IcmpTransportFactory.Current.SendSampleAsync(new IcmpProbeRequest(...), runToken)` without awaiting it. Use i as the sequence. Pass a timeout in milliseconds rounded up to a whole millisecond, within 10 to 60,000 ms. Keep each task and save results by sequence.
+6. Deliver callbacks through a `Channel<IcmpEchoSeriesEntry>` with one reader, so only one callback runs at a time and sending does not wait for it. Do not use `System.Progress<T>` for `OnEcho`, because it delivers asynchronously and could run after the job returns. If no callback is set, skip the queue.
+7. After scheduling ends, wait for all started echoes and finish the callback queue. Build the result in sequence order and compute the counts and timings. If a callback failed, rethrow its exception after cleanup.
+8. For `ResolveEach`, start each per-echo lookup when due as a separate task. Put actual sends from the scheduler and from completed lookups through one send gate, so the limit in R-45 applies to all of them. Allow tests to replace the lookup with an internal resolver override in `IcmpTransportFactory`.
+
+### Transport (PR19.04)
+
+1. In `LinuxIcmpTransport`, extract the common socket setup, binding, raw-socket gate and sending code. Keep the existing receive loop for `SendAsync`.
+2. Implement `LinuxIcmpTransport.SendSampleAsync` with a socket set to non-blocking. In each receive iteration:
+   - Read `TryReadErrorQueue` first, as today.
+   - Await `socket.ReceiveFromAsync` with a linked cancellation token that expires after the remaining probe timeout. Linux marks a socket ready when a reply arrives and when an ICMP error is placed on its error queue.
+   - If the receive throws `SocketException`, read the error queue and map `MessageSize` and ICMP errors as `SendAsync` does today.
+   - Parse returned packets with `ParseLinuxPacket`, including datagram and raw sockets.
+   - On timeout, return the existing `TimedOut` reply. On caller cancellation, throw `OperationCanceledException` for the engine to count as interrupted.
+   - Ensure a pending receive has finished before disposing the socket or releasing the raw-socket gate.
+3. macOS keeps its existing asynchronous `ReceiveFromAsync` loop through the default `SendSampleAsync`. Windows uses the existing `WindowsIcmpTransport.SendSampleAsync` unchanged, including its deferred cleanup after cancellation. Update XML or code comments that say `SendSampleAsync` is only for path ping.
+
+## 9. Elevated Paced Echo Series (PR19.05)
+
+1. Append `IcmpEchoSeries` to `NetworkOperation` and add this request to `NetworkElevation.cs`:
+
+```csharp
+public sealed record IcmpEchoSeriesElevationRequest(
+    string Target,
+    int Count,
+    long IntervalTicks,
+    long TimeoutTicks,
+    int BufferSize,
+    int Ttl,
+    bool DontFragment,
+    long? MaxDurationTicks,
+    int InterfaceIndex,
+    string? SourceAddress,
+    RouteFamily Family,
+    bool ResolveEach);
+
+public sealed record IcmpEchoSeriesProgress(
+    IReadOnlyList<IcmpEchoSeriesEntry> Echos);
+```
+
+2. Add an internal default method `CheckAccess` to `IIcmpTransport` that returns `null` by default, so existing fake transports continue to allow sending. Linux implements it with `OpenSocket` and closes the socket. macOS opens and closes the same datagram socket it uses for sending. Windows creates and closes the IPv4 or IPv6 ICMP handle; when the PR18 test hooks are in use, skip this Windows check. The engine also maps a refused access check to `NeedsElevation`.
+3. Add the operation to both allow-lists in `RequestValidator` and add `ValidateIcmpEchoSeries`. The provider takes its supported operations from those lists, so no separate list is needed. Reuse the engine's validation where possible to keep messages identical.
+4. Add a dispatcher case. The helper runs the internal engine with an internal flag that prevents forwarding again. Write progress frames through the same serialized queue pattern as `PathpingProgressQueue`; generalize that queue instead of creating an unbounded task per echo. Coalesce pending entries into one `IcmpEchoSeriesProgress` frame, send all queued frames before the final result, and return the serialized result.
+5. Add the `IcmpEchoSeriesProgress` case to `ElevatedNetworkProvider.ForwardProgress`.
+6. In the caller's elevated run, keep received entries by sequence under a lock. Ignore duplicate entries. On the final result, deliver entries not previously delivered, in sequence order. On cancellation or expiry, close the progress handler and build the partial result from received entries. For that partial result, set `Sent` to the number of received entries, because the caller does not know how many later echoes the helper sent, and set `Interrupted` to zero.
+7. Catch `ElevationException` with code `UnknownOperation` and return the result in R-52. Other helper errors propagate as they do for existing operations.
+
+## 10. Versions (PR19.07)
 
 Set the versions and release notes listed in `PR19c -- Documentation.md`.
