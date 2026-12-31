@@ -7,6 +7,7 @@ using Xunit.Abstractions;
 
 namespace Vestigium.Helpers.Network.Tests;
 
+[Collection("Windows.AsyncIcmp")]
 public sealed class PR18WindowsAsyncPathpingTests(ITestOutputHelper output)
 {
     [Fact]

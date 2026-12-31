@@ -6,7 +6,7 @@ using Xunit.Abstractions;
 
 namespace Vestigium.Helpers.Network.Tests;
 
-[Collection("Network.Icmp")]
+[Collection("Windows.AsyncIcmp")]
 public sealed class PR19WindowsEchoSeriesTests(ITestOutputHelper output)
 {
     [Fact]
