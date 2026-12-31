@@ -89,4 +89,6 @@ public sealed record IcmpTraceResult(
 internal sealed class PathpingElevationHandoff
 {
     public bool Required { get; set; }
+    public Action<ProbeProtocol, System.Net.IPAddress>? OnProtocolSettled { get; set; }
+    public Action<IcmpTraceHop, bool>? OnHopDiscovered { get; set; }
 }

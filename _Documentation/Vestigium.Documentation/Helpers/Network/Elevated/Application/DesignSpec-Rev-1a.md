@@ -3,7 +3,7 @@
 **Application:** Vestigium.Helpers.Network.Elevated
 **Document ID:** VEST-HLP-NETWORK-ELEVATED-DES-001
 **Version:** 1a
-**Status:** Active — PR01 + Helpers.Network PR16 + Helpers.Network PR17 (1.2.0)
+**Status:** Active — PR01 + Helpers.Network PR16 + Helpers.Network PR17 + Helpers.Network PR18 (1.3.0)
 **Date:** 30 December 2026
 **Target:** .NET 10 LTS / `net10.0`
 **Companions:** `Requirements-Rev1a.md`
@@ -34,7 +34,7 @@ Host App (unprivileged)
 | `ElevationTypes.cs` | Public options (`ElevationOptions`), enums (`ElevationMethod`, `ElevationSessionKind`, `ElevationStartStatus`, `ElevationSessionEndedReason`), result records, and `IElevationLauncher`. |
 | `ElevationFrame.cs` | Protocol version 1, 4-byte LE length-prefixed UTF-8 JSON frame codec, 64 KiB request limit, message DTOs. |
 | `RequestValidator.cs` | Fixed 11-operation allow-list, socket-only subset for `setcap`, and per-request bounds/format/interface checks. `Pathping` accepts `ProbesPerHop` 1-30, `SampleIntervalMs` 0-60000, and optional `ParallelHops` 1-30. Trace validation is unchanged. |
-| `OperationDispatcher.cs` | Dispatches validated requests to `Vestigium.Helpers.Network` (including `PathMtu` `LimitToAdapterMtu` and `StartWithMaxPayload` within the forwarded remaining budget) and `MacDhcpCommand`, forwarding `IcmpTraceHop` and `PathpingHop` progress frames. `Pathping` runs the whole path ping with `ParallelHops` from the request, or 10 when it is null, and writes that path ping's progress frames in callback order before the result. |
+| `OperationDispatcher.cs` | Dispatches validated requests to `Vestigium.Helpers.Network` (including `PathMtu` `LimitToAdapterMtu` and `StartWithMaxPayload` within the forwarded remaining budget) and `MacDhcpCommand`, forwarding `IcmpTraceHop` and `PathpingHop` progress frames. `Pathping` runs the whole pipelined path ping with `ParallelHops` from the request, or 10 when it is null, and writes each sampled `PathpingHop` progress frame when that hop finishes (`OnHopCompleted`) before the result. |
 | `MacDhcpCommand.cs` | Fixed `/usr/sbin/ipconfig set <iface> NONE|DHCP` invocation on macOS with `UseShellExecute=false` and system-verified interface name. |
 | `HelperLocator.cs` | Resolves `elevated/<rid>/` (or root-owned `SetcapHelperDirectory`) and restores the Unix execute bit when missing. |
 | `PeerCheck.cs` | Windows pipe PID P/Invokes, Linux `SO_PEERCRED`, macOS `LOCAL_PEERCRED`/`LOCAL_PEERPID`, Unix `setsid()`, and Linux `statx` root-ownership check. |

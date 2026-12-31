@@ -58,7 +58,7 @@ This library does not plot and will not grow a plot API.
 | 35 | OUI | IEEE registry is not packed. Completeness is `LookupOuiAsync`. |
 | 36 | Egress bind | Optional `InterfaceIndex` and `SourceAddress` on echo, trace, DNS, pathping, TcpConnect, UdpProbe, and PMTU. |
 | 37 | Trace family | Optional `RouteFamily` on trace and pathping. |
-| 38 | Pathping | Walk then sample. Link loss is never a negative gain. |
+| 38 | Pathping | Discovery and sampling overlap as each hop is discovered; samples within a hop are pipelined on `SampleInterval`; `NetworkProgress` reports each answering hop on completion; `OnHop` and `Hops` stay in hop order; link loss is never a negative gain. |
 | 39 | PTR | Optional name on each hop. Miss stays empty. |
 | 40 | TCP probe | Third trace probe. Refused connect names the hop. |
 | 41 | TcpConnect | One host, one port. No port loop on this door. `ScanPorts` is the only list or range job (decision 75). |
@@ -149,13 +149,14 @@ Spawn CLI tools. Install cron/schtasks/systemd. HTTP reachability client beyond 
 | PR15 | Cross-platform diagnostics gaps (Windows, Linux, macOS), streaming trace, PMTU `Mtu` & bounds, subnet VLSM/paging/PTR, DNS concurrency/egress, 3-OS connections/stats/routes/neighbors, full `ProbeTls` chain/cipher/name-match, async `ProbeNeighbor`, DHCP/DNS cache actions, `INetworkElevationProvider`, 3-OS CI. Package 2.2.0 — **shipped**. |
 | PR16 | Path MTU search control and refusal origin: public `GetEgressAsync`, optional `LimitToAdapterMtu` and `StartWithMaxPayload`, `PathMtuTooBigOrigin` (`Local`/`Path`/`Unknown`), responder address & detail, Windows 11009 heuristic, Elevated forwarding & shared budget. Package 2.3.0 (with `Vestigium.Helpers.Network.Elevated` 1.1.0). |
 | PR17 | Parallel pathping and elevated forwarding: `PathpingOptions.ParallelHops` (1-30, default 10) for discovery and sampling, ordered hop reports, and whole path ping forwarding to the elevated helper. Package 2.4.0 (with `Vestigium.Helpers.Network.Elevated` 1.2.0). |
+| PR18 | Pipelined pathping sampling: samples within a hop sent on `SampleInterval` without waiting for earlier replies, sampling starts during discovery, completion-order `NetworkProgress`, raw-socket `(id, seq)` collision serialization, and event-based non-blocking Windows ICMP (`IcmpSendEcho2Ex` / `Icmp6SendEcho2`). Package 2.5.0 (with `Vestigium.Helpers.Network.Elevated` 1.3.0). |
 | later | Scheduler package |
 
 ---
 
 ## 15. Acceptance
 
-PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80, 89, 92, and 93 and adds decisions 96–105 (3-OS support, streaming trace, PMTU `Mtu` & limits, subnet paging/`LimitToRequested`/`NetworkCount`/`PtrZones`, DNS concurrency/egress/ServFail, 3-OS connection owners/stats/routes/neighbors, full `ProbeTls` inspection, cancellable `ProbeNeighborAsync`, DHCP/DNS cache actions, and `INetworkElevationProvider`). PR16 adds decisions 106–109 (`GetEgressAsync` family-specific adapter MTU lookup, opt-in `LimitToAdapterMtu` and `StartWithMaxPayload`, `PathMtuTooBigOrigin` with Windows 11009 heuristic, and shared caller/helper budget on elevated `PathMtu`). PR17 adds decisions 110-112 (`PathpingOptions.ParallelHops` defaults to 10 and samples different hops concurrently, the whole path ping is forwarded as one `Pathping` operation when Linux refuses ICMP and the helper is enabled, and an internal elevation test override treats the process as not elevated). Decision 74 (no SYN) and Decision 58 (no CIDR inside the scan) stay.
+PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80, 89, 92, and 93 and adds decisions 96–105 (3-OS support, streaming trace, PMTU `Mtu` & limits, subnet paging/`LimitToRequested`/`NetworkCount`/`PtrZones`, DNS concurrency/egress/ServFail, 3-OS connection owners/stats/routes/neighbors, full `ProbeTls` inspection, cancellable `ProbeNeighborAsync`, DHCP/DNS cache actions, and `INetworkElevationProvider`). PR16 adds decisions 106–109 (`GetEgressAsync` family-specific adapter MTU lookup, opt-in `LimitToAdapterMtu` and `StartWithMaxPayload`, `PathMtuTooBigOrigin` with Windows 11009 heuristic, and shared caller/helper budget on elevated `PathMtu`). PR17 adds decisions 110-112 (`PathpingOptions.ParallelHops` defaults to 10 and samples different hops concurrently, the whole path ping is forwarded as one `Pathping` operation when Linux refuses ICMP and the helper is enabled, and an internal elevation test override treats the process as not elevated). PR18 adds pipelined per-hop sampling on `SampleInterval`, discovery/sampling overlap, completion-order `NetworkProgress` (`Sent` = finished answering hops, `Received` = known answering hops), raw-socket `(id, seq)` collision serialization, and event-based non-blocking Windows ICMP (`IcmpSendEcho2Ex` / `Icmp6SendEcho2`) via `IIcmpTransport.SendSampleAsync`. Decision 74 (no SYN) and Decision 58 (no CIDR inside the scan) stay.
 
 ## Document control
 
@@ -173,6 +174,7 @@ PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80,
 | 1.6 + PR15-01 | 30 Dec 2026 | PR15 cross-platform diagnostics gaps, elevation provider, DHCP/DNS actions, 3-OS CI. Stamp package 2.2.0. |
 | 1.6 + PR16-01 | 30 Dec 2026 | PR16 egress lookup, adapter MTU cap, largest-size-first PMTU, refusal origin, Windows 11009 heuristic, elevated forwarding. Stamp package 2.3.0. |
 | 1.6 + PR17-01 | 31 Dec 2026 | PR17 parallel pathping, whole path ping forwarding, and internal elevation test override. Stamp package 2.4.0. |
+| 1.6 + PR18-01 | 31 Dec 2026 | PR18 pipelined per-hop pathping sampling, discovery/sampling overlap, completion-order progress, raw-socket sequence collision gate, and event-based non-blocking Windows ICMP. Stamp package 2.5.0. |
 
 ---
 
@@ -186,3 +188,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1b | 30 Dec 2026 | Nathaniel Wilkinson | Updated for PR15 (2.2.0): Windows, Linux, and macOS first-class support, new diagnostics APIs, DHCP/DNS actions, and `INetworkElevationProvider`. |
 | 1c | 30 Dec 2026 | Nathaniel Wilkinson | Updated for PR16 (2.3.0): `GetEgressAsync`, adapter MTU limit, largest-size-first path MTU search, refusal origin, and elevated forwarding. |
 | 1d | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR17 (2.4.0): parallel pathping hops, whole path ping forwarding, and the internal elevation test override. |
+| 1e | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR18 (2.5.0): pipelined per-hop pathping sampling, discovery/sampling overlap, completion-order progress, raw-socket sequence gate, and event-based non-blocking Windows ICMP. |

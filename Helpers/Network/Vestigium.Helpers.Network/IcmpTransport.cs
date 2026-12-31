@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -43,6 +44,9 @@ internal sealed record IcmpProbeReply(
 internal interface IIcmpTransport
 {
     Task<IcmpProbeReply> SendAsync(IcmpProbeRequest request, CancellationToken token);
+
+    Task<IcmpProbeReply> SendSampleAsync(IcmpProbeRequest request, CancellationToken token)
+        => SendAsync(request, token);
 }
 
 internal static class IcmpTransportFactory
@@ -182,6 +186,59 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
     private const uint IpDestNoRoute = 11041;
     private const uint IpDestAddrUnreachable = 11043;
 
+    private const uint ErrorIoPending = 997;
+
+    internal delegate uint WindowsAsyncStartDelegate(
+        IcmpProbeRequest request,
+        ManualResetEvent completionEvent,
+        IntPtr replyBuffer,
+        uint replySize,
+        out uint win32Error);
+
+    internal delegate uint WindowsAsyncParseDelegate(
+        AddressFamily family,
+        IntPtr replyBuffer,
+        uint replySize,
+        out uint win32Error);
+
+    private sealed record WindowsAsyncHooks(WindowsAsyncStartDelegate Start, WindowsAsyncParseDelegate Parse);
+
+    private static readonly AsyncLocal<WindowsAsyncHooks?> AsyncHooks = new();
+    private static int _activeAsyncOperations;
+
+    internal static int ActiveAsyncOperations => Volatile.Read(ref _activeAsyncOperations);
+
+    internal static IDisposable UseAsyncHooksForTests(WindowsAsyncStartDelegate start, WindowsAsyncParseDelegate parse)
+    {
+        var previous = AsyncHooks.Value;
+        AsyncHooks.Value = new WindowsAsyncHooks(start, parse);
+        return new AsyncHooksScope(previous);
+    }
+
+    private sealed class AsyncHooksScope(WindowsAsyncHooks? previous) : IDisposable
+    {
+        private bool _disposed;
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            AsyncHooks.Value = previous;
+        }
+    }
+
+    internal static void WriteIpv4ReplyForTests(IntPtr replyBuffer, IPAddress address, uint status, uint roundTripTimeMs, byte ttl)
+    {
+        var dstBytes = address.GetAddressBytes();
+        var native = new IcmpEchoReplyNative
+        {
+            Address = BitConverter.ToUInt32(dstBytes, 0),
+            Status = status,
+            RoundTripTime = roundTripTimeMs,
+            Options = new IpOptionInformation { Ttl = ttl }
+        };
+        Marshal.StructureToPtr(native, replyBuffer, fDeleteOld: false);
+    }
+
     public async Task<IcmpProbeReply> SendAsync(IcmpProbeRequest request, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -193,6 +250,347 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
             : SendV4(request, source), CancellationToken.None);
 
         return await task.WaitAsync(token).ConfigureAwait(false);
+    }
+
+    public Task<IcmpProbeReply> SendSampleAsync(IcmpProbeRequest request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var family = request.Destination.AddressFamily;
+        var hooks = AsyncHooks.Value;
+        var source = hooks is null
+            ? EgressBind.ResolveSourceAddress(request.InterfaceIndex, request.SourceAddress, family)
+            : null;
+        return SendEventAsync(request, source, family, hooks, token);
+    }
+
+    private static async Task<IcmpProbeReply> SendEventAsync(
+        IcmpProbeRequest request,
+        IPAddress? source,
+        AddressFamily family,
+        WindowsAsyncHooks? hooks,
+        CancellationToken token)
+    {
+        IntPtr icmpHandle = IntPtr.Zero;
+        if (hooks is null)
+        {
+            icmpHandle = family == AddressFamily.InterNetworkV6 ? Icmp6CreateFile() : IcmpCreateFile();
+            if (icmpHandle == IntPtr.Zero || icmpHandle == new IntPtr(-1))
+            {
+                var err = Marshal.GetLastWin32Error();
+                var needsElev = err == 5;
+                var fn = family == AddressFamily.InterNetworkV6 ? "Icmp6CreateFile" : "IcmpCreateFile";
+                return new IcmpProbeReply(
+                    needsElev ? IcmpEchoStatus.ProtocolForbidden : IcmpEchoStatus.Failed,
+                    request.Destination.ToString(),
+                    0, 0, 0, false, false, needsElev,
+                    $"{fn} failed (Win32 {err}).");
+            }
+        }
+
+        var headerSize = family == AddressFamily.InterNetworkV6 ? 36 : Marshal.SizeOf<IcmpEchoReplyNative>();
+        var replySize = (uint)(headerSize + Math.Max(request.Payload.Length, 64) + 64);
+        var state = new AsyncEchoState(request, family, icmpHandle, replySize, hooks);
+
+        try
+        {
+            state.AllocateBuffers(source);
+            var regWait = ThreadPool.RegisterWaitForSingleObject(
+                state.Event,
+                static (s, _) => ((AsyncEchoState)s!).OnSignaled(),
+                state,
+                Timeout.Infinite,
+                executeOnlyOnce: true);
+            state.AttachWaitHandle(regWait);
+
+            var ret = state.StartNative(out var winErr);
+            if (ret == ErrorIoPending || (ret == 0 && winErr == ErrorIoPending))
+            {
+                // Native call is pending; release starter's ref and await the event callback or cancellation.
+                state.ReleaseRef();
+                using var cancelReg = token.Register(static s => ((AsyncEchoState)s!).OnCancelled(), state);
+                return await state.Task.ConfigureAwait(false);
+            }
+
+            if (ret == 0)
+            {
+                // Immediate failure: Windows will never signal the event.
+                var elapsedMs = state.StopClock();
+                state.ReleaseImmediately();
+                return MapWindowsError(winErr, request.Destination.ToString(), elapsedMs);
+            }
+
+            // Unexpected synchronous completion with ret > 0: if event is already signaled, let callback finish it;
+            // otherwise parse directly and release immediately.
+            if (state.Event.WaitOne(0))
+            {
+                state.ReleaseRef();
+                using var cancelReg = token.Register(static s => ((AsyncEchoState)s!).OnCancelled(), state);
+                return await state.Task.ConfigureAwait(false);
+            }
+
+            var syncElapsed = state.StopClock();
+            var syncReply = state.ParseBuffer(syncElapsed);
+            state.ReleaseImmediately();
+            return syncReply;
+        }
+        catch
+        {
+            state.ReleaseImmediately();
+            throw;
+        }
+    }
+
+    private sealed class AsyncEchoState
+    {
+        private readonly IcmpProbeRequest _request;
+        private readonly AddressFamily _family;
+        private readonly IntPtr _icmpHandle;
+        private readonly uint _replySize;
+        private readonly WindowsAsyncHooks? _hooks;
+        private readonly Stopwatch _started = new();
+        private readonly TaskCompletionSource<IcmpProbeReply> _tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        private IntPtr _requestBuf;
+        private IntPtr _replyBuf;
+        private IntPtr _ipOptBuf;
+        private IntPtr _srcSockBuf;
+        private IntPtr _dstSockBuf;
+        private RegisteredWaitHandle? _waitHandle;
+        private int _waitUnregistered;
+        private int _refs = 2; // 1 for starter, 1 for signaled callback
+        private int _freed;
+
+        public ManualResetEvent Event { get; } = new(false);
+        public Task<IcmpProbeReply> Task => _tcs.Task;
+
+        public AsyncEchoState(
+            IcmpProbeRequest request,
+            AddressFamily family,
+            IntPtr icmpHandle,
+            uint replySize,
+            WindowsAsyncHooks? hooks)
+        {
+            _request = request;
+            _family = family;
+            _icmpHandle = icmpHandle;
+            _replySize = replySize;
+            _hooks = hooks;
+            Interlocked.Increment(ref _activeAsyncOperations);
+        }
+
+        public void AllocateBuffers(IPAddress? source)
+        {
+            _replyBuf = Marshal.AllocHGlobal((int)_replySize);
+            if (_hooks is not null)
+                return;
+
+            if (_request.Payload.Length > 0)
+            {
+                _requestBuf = Marshal.AllocHGlobal(_request.Payload.Length);
+                Marshal.Copy(_request.Payload, 0, _requestBuf, _request.Payload.Length);
+            }
+
+            var ipOpt = new IpOptionInformation
+            {
+                Ttl = (byte)Math.Clamp(_request.Ttl, 1, 255),
+                Tos = 0,
+                Flags = _request.DontFragment ? IpFlagDf : (byte)0,
+                OptionsSize = 0,
+                OptionsData = IntPtr.Zero
+            };
+            _ipOptBuf = Marshal.AllocHGlobal(Marshal.SizeOf<IpOptionInformation>());
+            Marshal.StructureToPtr(ipOpt, _ipOptBuf, fDeleteOld: false);
+
+            if (_family == AddressFamily.InterNetworkV6)
+            {
+                var srcSock = BuildSockAddrIn6(source ?? IPAddress.IPv6Any, _request.InterfaceIndex > 0 ? (uint)_request.InterfaceIndex : 0);
+                var dstSock = BuildSockAddrIn6(_request.Destination, (uint)_request.Destination.ScopeId);
+                var sockSize = Marshal.SizeOf<SockAddrIn6>();
+                _srcSockBuf = Marshal.AllocHGlobal(sockSize);
+                _dstSockBuf = Marshal.AllocHGlobal(sockSize);
+                Marshal.StructureToPtr(srcSock, _srcSockBuf, fDeleteOld: false);
+                Marshal.StructureToPtr(dstSock, _dstSockBuf, fDeleteOld: false);
+            }
+            else
+            {
+                _srcAddr = source is not null ? BitConverter.ToUInt32(source.GetAddressBytes(), 0) : 0u;
+                _dstAddr = BitConverter.ToUInt32(_request.Destination.GetAddressBytes(), 0);
+            }
+        }
+
+        private uint _srcAddr;
+        private uint _dstAddr;
+
+        public void AttachWaitHandle(RegisteredWaitHandle handle)
+        {
+            _waitHandle = handle;
+        }
+
+        public uint StartNative(out uint win32Error)
+        {
+            _started.Start();
+            if (_hooks is not null)
+                return _hooks.Start(_request, Event, _replyBuf, _replySize, out win32Error);
+
+            uint ret;
+            if (_family == AddressFamily.InterNetworkV6)
+            {
+                ret = Icmp6SendEcho2Async(
+                    _icmpHandle,
+                    Event.SafeWaitHandle.DangerousGetHandle(),
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    _srcSockBuf,
+                    _dstSockBuf,
+                    _requestBuf,
+                    (ushort)_request.Payload.Length,
+                    _ipOptBuf,
+                    _replyBuf,
+                    _replySize,
+                    (uint)Math.Max(1, _request.TimeoutMs));
+            }
+            else
+            {
+                ret = IcmpSendEcho2ExAsync(
+                    _icmpHandle,
+                    Event.SafeWaitHandle.DangerousGetHandle(),
+                    IntPtr.Zero,
+                    IntPtr.Zero,
+                    _srcAddr,
+                    _dstAddr,
+                    _requestBuf,
+                    (ushort)_request.Payload.Length,
+                    _ipOptBuf,
+                    _replyBuf,
+                    _replySize,
+                    (uint)Math.Max(1, _request.TimeoutMs));
+            }
+
+            win32Error = (uint)Marshal.GetLastWin32Error();
+            return ret;
+        }
+
+        public double StopClock()
+        {
+            _started.Stop();
+            return _started.Elapsed.TotalMilliseconds;
+        }
+
+        public void OnCancelled()
+        {
+            _tcs.TrySetCanceled();
+        }
+
+        public void OnSignaled()
+        {
+            try
+            {
+                var elapsedMs = StopClock();
+                if (!_tcs.Task.IsCompleted)
+                {
+                    var reply = ParseBuffer(elapsedMs);
+                    _tcs.TrySetResult(reply);
+                }
+            }
+            catch (Exception ex)
+            {
+                _tcs.TrySetException(ex);
+            }
+            finally
+            {
+                ReleaseRef();
+            }
+        }
+
+        public IcmpProbeReply ParseBuffer(double elapsedMs)
+        {
+            uint count;
+            uint parseErr;
+            if (_hooks is not null)
+            {
+                count = _hooks.Parse(_family, _replyBuf, _replySize, out parseErr);
+            }
+            else if (_family == AddressFamily.InterNetworkV6)
+            {
+                count = Icmp6ParseReplies(_replyBuf, _replySize);
+                parseErr = count == 0 ? (uint)Marshal.GetLastWin32Error() : 0u;
+            }
+            else
+            {
+                count = IcmpParseReplies(_replyBuf, _replySize);
+                parseErr = count == 0 ? (uint)Marshal.GetLastWin32Error() : 0u;
+            }
+
+            if (count == 0)
+                return MapWindowsError(parseErr, _request.Destination.ToString(), elapsedMs);
+
+            if (_family == AddressFamily.InterNetworkV6)
+            {
+                var hdr = new byte[36];
+                Marshal.Copy(_replyBuf, hdr, 0, 36);
+                var addrSpan = hdr.AsSpan(6, 16);
+                var scopeId = BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(22, 4));
+                var status = BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(28, 4));
+                var rttMs = BinaryPrimitives.ReadUInt32LittleEndian(hdr.AsSpan(32, 4));
+
+                var replyIp = new IPAddress(addrSpan, scopeId);
+                var rawReplyAddr = replyIp.Equals(IPAddress.IPv6Any) ? null : replyIp.ToString();
+                var replyAddr = rawReplyAddr ?? _request.Destination.ToString();
+                var rttDouble = rttMs > 0 ? rttMs : Math.Round(elapsedMs, 2);
+                return MapWindowsStatus(status, replyAddr, rawReplyAddr, rttMs, rttDouble, elapsedMs, 0);
+            }
+            else
+            {
+                var native = Marshal.PtrToStructure<IcmpEchoReplyNative>(_replyBuf);
+                var rawReplyAddr = native.Address == 0
+                    ? null
+                    : new IPAddress(native.Address).ToString();
+                var replyAddr = rawReplyAddr ?? _request.Destination.ToString();
+                var rttMs = native.RoundTripTime;
+                var rttDouble = rttMs > 0 ? rttMs : Math.Round(elapsedMs, 2);
+                return MapWindowsStatus(native.Status, replyAddr, rawReplyAddr, rttMs, rttDouble, elapsedMs, native.Options.Ttl);
+            }
+        }
+
+        public void ReleaseRef()
+        {
+            if (Interlocked.Decrement(ref _refs) == 0)
+                FreeAll();
+        }
+
+        public void ReleaseImmediately()
+        {
+            FreeAll();
+        }
+
+        private void FreeAll()
+        {
+            if (Interlocked.Exchange(ref _freed, 1) != 0)
+                return;
+
+            try
+            {
+                var wh = _waitHandle;
+                if (wh is not null && Interlocked.Exchange(ref _waitUnregistered, 1) == 0)
+                    wh.Unregister(null);
+            }
+            catch
+            {
+            }
+
+            try { Event.Dispose(); } catch { }
+
+            if (_icmpHandle != IntPtr.Zero && _icmpHandle != new IntPtr(-1))
+                IcmpCloseHandle(_icmpHandle);
+
+            if (_requestBuf != IntPtr.Zero) Marshal.FreeHGlobal(_requestBuf);
+            if (_replyBuf != IntPtr.Zero) Marshal.FreeHGlobal(_replyBuf);
+            if (_ipOptBuf != IntPtr.Zero) Marshal.FreeHGlobal(_ipOptBuf);
+            if (_srcSockBuf != IntPtr.Zero) Marshal.FreeHGlobal(_srcSockBuf);
+            if (_dstSockBuf != IntPtr.Zero) Marshal.FreeHGlobal(_dstSockBuf);
+
+            Interlocked.Decrement(ref _activeAsyncOperations);
+        }
     }
 
     private static IcmpProbeReply SendV4(IcmpProbeRequest request, IPAddress? source)
@@ -517,11 +915,72 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
         byte[] replyBuffer,
         uint replySize,
         uint timeout);
+
+    [DllImport("iphlpapi.dll", EntryPoint = "IcmpSendEcho2Ex", SetLastError = true)]
+    private static extern uint IcmpSendEcho2ExAsync(
+        IntPtr icmpHandle,
+        IntPtr eventHandle,
+        IntPtr apcRoutine,
+        IntPtr apcContext,
+        uint sourceAddress,
+        uint destinationAddress,
+        IntPtr requestData,
+        ushort requestSize,
+        IntPtr requestOptions,
+        IntPtr replyBuffer,
+        uint replySize,
+        uint timeout);
+
+    [DllImport("iphlpapi.dll", EntryPoint = "Icmp6SendEcho2", SetLastError = true)]
+    private static extern uint Icmp6SendEcho2Async(
+        IntPtr icmpHandle,
+        IntPtr eventHandle,
+        IntPtr apcRoutine,
+        IntPtr apcContext,
+        IntPtr sourceAddress,
+        IntPtr destinationAddress,
+        IntPtr requestData,
+        ushort requestSize,
+        IntPtr requestOptions,
+        IntPtr replyBuffer,
+        uint replySize,
+        uint timeout);
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint IcmpParseReplies(IntPtr replyBuffer, uint replySize);
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern uint Icmp6ParseReplies(IntPtr replyBuffer, uint replySize);
+}
+
+internal sealed class RawSocketSequenceGate
+{
+    private readonly ConcurrentDictionary<uint, SemaphoreSlim> _locks = new();
+
+    public static uint Key(ushort id, ushort seq) => ((uint)id << 16) | seq;
+
+    public async Task<IDisposable> AcquireAsync(ushort id, ushort seq, CancellationToken token)
+    {
+        var sem = _locks.GetOrAdd(Key(id, seq), static _ => new SemaphoreSlim(1, 1));
+        await sem.WaitAsync(token).ConfigureAwait(false);
+        return new Releaser(sem);
+    }
+
+    private sealed class Releaser(SemaphoreSlim sem) : IDisposable
+    {
+        private int _released;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+                sem.Release();
+        }
+    }
 }
 
 internal sealed class LinuxIcmpTransport : IIcmpTransport
 {
     public static readonly LinuxIcmpTransport Instance = new();
+    internal static readonly RawSocketSequenceGate RawSequenceGate = new();
 
     private const int IpRecverr = 11;
     private const int Ipv6Recverr = 25;
@@ -566,6 +1025,9 @@ internal sealed class LinuxIcmpTransport : IIcmpTransport
 
             var id = (ushort)((Environment.ProcessId ^ request.Sequence) & 0xFFFF);
             var seq = (ushort)request.Sequence;
+            using var rawGuard = !isDgram
+                ? await RawSequenceGate.AcquireAsync(id, seq, token).ConfigureAwait(false)
+                : null;
             var packet = IcmpTransportFactory.BuildEchoPacket(family, id, seq, request.Payload);
             var started = Stopwatch.StartNew();
 

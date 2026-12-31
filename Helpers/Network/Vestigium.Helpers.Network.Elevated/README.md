@@ -1,6 +1,6 @@
 # Vestigium.Helpers.Network.Elevated
 
-Cross-platform elevated network helper for `Vestigium.Helpers.Network` (1.2.0, depends on `Vestigium.Helpers.Network` 2.4.0).
+Cross-platform elevated network helper for `Vestigium.Helpers.Network` (1.3.0, depends on `Vestigium.Helpers.Network` 2.5.0).
 
 Runs only the fixed allow-list of privileged network operations in a short-lived elevated helper process (`Vestigium.Helpers.Network.Elevated.Host`) while keeping the host application unprivileged.
 
@@ -40,7 +40,7 @@ For a single command (`vestigium --enable <tool> ...`), pass `ElevationSessionKi
 | `IcmpEcho` | Raw ICMP echo (vPing) |
 | `Trace` | ICMP/UDP/TCP traceroute (vTrace) |
 | `PathMtu` | Path MTU discovery (vTrace `--mtu`), forwarding `LimitToAdapterMtu` and `StartWithMaxPayload` within one shared search budget |
-| `Pathping` | Combined trace + per-hop loss/latency (vPathPing). The helper runs the whole path ping, including discovery and sampling, and accepts optional `ParallelHops`. |
+| `Pathping` | Combined trace + per-hop loss/latency (vPathPing). The helper runs the whole pipelined path ping, including discovery and sampling, accepts optional `ParallelHops`, and sends each sampled-hop progress frame when that hop finishes. |
 | `GetConnections` | Active TCP/UDP connections with process owners (vNetstat) |
 | `ProbeNeighbor` | ARP/NDP neighbor probe when access is refused (vArp) |
 | `ReleaseDhcp` | Release DHCP lease for an existing interface (vIpConfig `/release`) |
@@ -65,7 +65,7 @@ Route changes, arbitrary commands, file paths, and scripts are never accepted.
 
 ## Compatibility
 
-Protocol version remains 1. New `PathMtu` request and result fields added in 1.1.0 are optional and nullable; older 1.0.0 helpers ignore unknown request fields and return readable results with the new fields null. Pairing `Vestigium.Helpers.Network` 2.4.0 with `Vestigium.Helpers.Network.Elevated` 1.2.0 is recommended. `Pathping` in 1.2.0 accepts optional `ParallelHops` (`null` means 10), 1 to 30 probes per hop, and sample intervals from 0 ms.
+Protocol version remains 1. New `PathMtu` request and result fields added in 1.1.0 are optional and nullable; older 1.0.0 helpers ignore unknown request fields and return readable results with the new fields null. Pairing `Vestigium.Helpers.Network` 2.5.0 with `Vestigium.Helpers.Network.Elevated` 1.3.0 is recommended. `Pathping` in 1.3.0 runs the pipelined path ping of `Vestigium.Helpers.Network` 2.5.0, sends each sampled hop when that hop finishes, and accepts optional `ParallelHops` (`null` means 10), 1 to 30 probes per hop, and sample intervals from 0 ms.
 
 ## License
 

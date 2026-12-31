@@ -5,9 +5,9 @@
     <AssemblyName>Vestigium.Helpers.Network</AssemblyName>
     <Description>Workstation inventory and protocol jobs for diagnostic hosts. Logging via Vestigium.Logging. Campaign stats via Vestigium.Helpers.Json. P95 via Analytics. Share probes via FileIo. OUI lookup is a caller URL. The embedded snapshot is a stub.</Description>
     <!-- 1.4.10 adds the common-port catalog. Forward by port, reverse by name. -->
-    <Version>2.4.0</Version>
+    <Version>2.5.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReleaseNotes>PR17 (2.4.0): Discovers and samples several path ping hops at the same time with PathpingOptions.ParallelHops (default 10), and forwards the whole path ping to the elevated helper when needed. Windows, Linux and macOS.</PackageReleaseNotes>
+    <PackageReleaseNotes>PR18 (2.5.0): Sends the samples of one path ping hop on the sample interval without waiting for earlier replies, starts sampling a hop as soon as it is discovered, uses non-blocking event-based Windows ICMP for path ping probes, and reports each finished hop through progress as soon as it finishes. Windows, Linux and macOS.</PackageReleaseNotes>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;icmp;dns;share;oui;netbios;lmhosts;ports;vestigium</PackageTags>
