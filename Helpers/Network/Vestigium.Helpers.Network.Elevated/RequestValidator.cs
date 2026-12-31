@@ -143,13 +143,15 @@ internal static class RequestValidator
         if (req.Protocol is { } proto && !Enum.IsDefined(proto)) return "Invalid probe protocol.";
         if (req.InterfaceIndex < 0) return "InterfaceIndex must be non-negative.";
         if (req.MaxHops < 1 || req.MaxHops > 255) return "MaxHops must be between 1 and 255.";
-        if (req.ProbesPerHop < 1 || req.ProbesPerHop > 20) return "ProbesPerHop must be between 1 and 20.";
+        if (req.ProbesPerHop < 1 || req.ProbesPerHop > 30) return "ProbesPerHop must be between 1 and 30.";
         if (req.SamplesPerHop < PathpingOptions.MinSamplesPerHop || req.SamplesPerHop > PathpingOptions.MaxSamplesPerHop)
             return $"SamplesPerHop must be between {PathpingOptions.MinSamplesPerHop} and {PathpingOptions.MaxSamplesPerHop}.";
         if (req.TimeoutMs < IcmpEchoOptions.MinTimeoutMs || req.TimeoutMs > IcmpEchoOptions.MaxTimeoutMs)
             return $"TimeoutMs must be between {IcmpEchoOptions.MinTimeoutMs} and {IcmpEchoOptions.MaxTimeoutMs}.";
-        if (req.SampleIntervalMs < 10 || req.SampleIntervalMs > 60_000)
-            return "SampleIntervalMs must be between 10 and 60000.";
+        if (req.SampleIntervalMs < 0 || req.SampleIntervalMs > 60_000)
+            return "SampleIntervalMs must be between 0 and 60000.";
+        if (req.ParallelHops is { } parallel && (parallel < PathpingOptions.MinParallelHops || parallel > PathpingOptions.MaxParallelHops))
+            return $"ParallelHops must be between {PathpingOptions.MinParallelHops} and {PathpingOptions.MaxParallelHops}.";
         if (req.BufferSize < IcmpEchoOptions.MinBufferSize || req.BufferSize > IcmpEchoOptions.MaxBufferSize)
             return $"BufferSize must be between {IcmpEchoOptions.MinBufferSize} and {IcmpEchoOptions.MaxBufferSize}.";
         if (req.TcpPort < 1 || req.TcpPort > 65535) return "TcpPort must be between 1 and 65535.";

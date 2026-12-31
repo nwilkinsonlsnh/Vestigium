@@ -1005,6 +1005,7 @@ public sealed class PR16PathMtuTests : IDisposable
     [Fact]
     public async Task PR16_U29_Forbidden_first_probe_forwards_all_four_option_combinations()
     {
+        using var _e = NetworkElevation.UseElevationForTests(false);
         var forbidden = new FakeIcmpTransport(req =>
             new IcmpProbeReply(IcmpEchoStatus.ProtocolForbidden, req.Destination.ToString(), 0, 0, 0, false, false, true, "Forbidden"));
         using var _t = IcmpTransportFactory.UseForTests(forbidden);
@@ -1041,6 +1042,7 @@ public sealed class PR16PathMtuTests : IDisposable
     [Fact]
     public async Task PR16_U32_Elevated_forwarding_subtracts_used_probes_and_elapsed_time()
     {
+        using var _e = NetworkElevation.UseElevationForTests(false);
         var forbidden = new FakeIcmpTransport(req =>
             new IcmpProbeReply(IcmpEchoStatus.ProtocolForbidden, req.Destination.ToString(), 0, 0, 0, false, false, true, "Forbidden"));
         using var _t = IcmpTransportFactory.UseForTests(forbidden);
@@ -1088,6 +1090,7 @@ public sealed class PR16PathMtuTests : IDisposable
     [Fact]
     public async Task PR16_U33_Caller_and_elevated_search_share_one_MaxProbes_budget()
     {
+        using var _e = NetworkElevation.UseElevationForTests(false);
         var totalProbes = 0;
         var elevated = false;
         var transport = new FakeIcmpTransport(req =>
@@ -1158,22 +1161,22 @@ public sealed class PR16PathMtuTests : IDisposable
     }
 
     [Fact]
-    public void PR16_U35_Project_files_have_2_3_0_1_1_0_MIT_and_release_notes()
+    public void PR16_U35_Project_files_have_2_4_0_1_2_0_MIT_and_release_notes()
     {
         var repoRoot = FindRepoRoot();
         var netProj = File.ReadAllText(Path.Combine(repoRoot, "Helpers", "Network", "Vestigium.Helpers.Network", "Vestigium.Helpers.Network.csproj"));
         var elevProj = File.ReadAllText(Path.Combine(repoRoot, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated", "Vestigium.Helpers.Network.Elevated.csproj"));
         var hostProj = File.ReadAllText(Path.Combine(repoRoot, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "Vestigium.Helpers.Network.Elevated.Host.csproj"));
 
-        Assert.Contains("<Version>2.3.0</Version>", netProj);
+        Assert.Contains("<Version>2.4.0</Version>", netProj);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", netProj);
         Assert.Contains("<PackageReleaseNotes>", netProj);
 
-        Assert.Contains("<Version>1.1.0</Version>", elevProj);
+        Assert.Contains("<Version>1.2.0</Version>", elevProj);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", elevProj);
         Assert.Contains("<PackageReleaseNotes>", elevProj);
 
-        Assert.Contains("<Version>1.1.0</Version>", hostProj);
+        Assert.Contains("<Version>1.2.0</Version>", hostProj);
     }
 
     [Fact]

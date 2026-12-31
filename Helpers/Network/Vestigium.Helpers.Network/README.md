@@ -6,8 +6,8 @@ Workstation inventory and protocol jobs for diagnostic hosts. Not a CLI. Not `pi
 
 | Field | Value |
 |---|---|
-| Package | `Vestigium.Helpers.Network` 2.3.0 |
-| Version rule | `2.3.0` (PR16) adds the public egress interface lookup (`GetEgressAsync`), optional adapter MTU capping (`LimitToAdapterMtu`) and largest-size-first probing (`StartWithMaxPayload`) for `PathMtu`, and too-big refusal origin (`Local`/`Path`/`Unknown`), responder address, and detail across Windows, Linux, and macOS. |
+| Package | `Vestigium.Helpers.Network` 2.4.0 |
+| Version rule | `2.4.0` (PR17) discovers and samples several path ping hops at the same time with `PathpingOptions.ParallelHops` (default 10), and forwards the whole path ping to the elevated helper when needed. `2.3.0` (PR16) adds the public egress interface lookup (`GetEgressAsync`), optional adapter MTU capping (`LimitToAdapterMtu`) and largest-size-first probing (`StartWithMaxPayload`) for `PathMtu`, and too-big refusal origin (`Local`/`Path`/`Unknown`), responder address, and detail across Windows, Linux, and macOS. |
 | TFM | `net10.0` (Windows, Linux, macOS) |
 | APPID | `Network` (`NetworkCatalog.AppId`) |
 | EVENTID | Reserved 14500–14999 (used through 14560) |
@@ -31,6 +31,8 @@ var echo = await NetworkHelper.IcmpEcho("192.0.2.1").RunAsync();
 var ttl  = NetworkHelper.SummarizeTtl(echo.Replies);
 var dns  = await NetworkHelper.LookupAsync("example.com");
 var path = await NetworkHelper.Pathping("192.0.2.1").RunAsync();
+var parallel = await NetworkHelper.Pathping("192.0.2.1", new PathpingOptions { ParallelHops = 10 }).RunAsync();
+var sequential = await NetworkHelper.Pathping("192.0.2.1", new PathpingOptions { ParallelHops = 1 }).RunAsync();
 var tcp  = await NetworkHelper.TcpConnect("192.0.2.1", 443).RunAsync();
 var udp  = await NetworkHelper.UdpProbe("192.0.2.1", 53).RunAsync();
 var ask  = await NetworkHelper.ProbeDns("example.com").RunAsync();

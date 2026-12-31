@@ -92,7 +92,11 @@ public sealed record PathpingElevationRequest(
     int InterfaceIndex,
     string? SourceAddress,
     RouteFamily Family,
-    int? MaxDurationMs);
+    int? MaxDurationMs)
+{
+    /// <summary>Number of hops discovered and sampled at the same time. <c>null</c> means the default, 10.</summary>
+    public int? ParallelHops { get; init; }
+}
 
 public sealed record GetConnectionsElevationRequest(
     TransportProtocol? Protocol,
@@ -157,13 +161,39 @@ public static class NetworkElevation
 
         // R-78: When enabled, run in-process if IsElevated and the library supports it;
         // otherwise route through the provider (e.g. macOS DHCP release is served by provider even when root).
-        if (IsProcessElevated() && supportedInProcess)
+        if ((ElevatedOverride.Value ?? IsProcessElevated()) && supportedInProcess)
             return ElevationRoute.RunInProcess;
 
         if (provider.SupportedOperations.Contains(operation))
             return ElevationRoute.UseProvider;
 
         return supportedInProcess ? ElevationRoute.RunInProcess : ElevationRoute.BlockedDisabled;
+    }
+
+    private static readonly AsyncLocal<bool?> ElevatedOverride = new();
+
+    /// <summary>
+    /// Test-only override so elevation routing can be tested as a normal user on an elevated process.
+    /// It follows the async flow of the caller. Disposing restores the previous value.
+    /// </summary>
+    internal static IDisposable UseElevationForTests(bool elevated)
+    {
+        var previous = ElevatedOverride.Value;
+        ElevatedOverride.Value = elevated;
+        return new ElevationOverrideScope(previous);
+    }
+
+    private sealed class ElevationOverrideScope(bool? previous) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+            _disposed = true;
+            ElevatedOverride.Value = previous;
+        }
     }
 
     internal static bool IsProcessElevated()
