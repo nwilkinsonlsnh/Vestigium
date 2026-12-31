@@ -7,7 +7,7 @@
 
 ## 1. Summary
 
-Helpers.Network PR19 returns every path ping sample to the caller, allows up to 1,000 samples per hop with fractional-millisecond intervals, and fixes false link loss next to routers that do not answer probes sent directly to them.
+Helpers.Network PR19 returns every path ping sample to the caller, reports how long route discovery, sampling and the whole run took, allows up to 1,000 samples per hop with fractional-millisecond intervals, and fixes false link loss next to routers that do not answer probes sent directly to them.
 
 The user ran vPathPing on Windows with `Vestigium.Helpers.Network` 2.5.0, and the run took about 10.2 s. The result still contains only totals and minimum, maximum and average round-trip times. Callers cannot compute a median, percentiles, jitter or confidence from those totals. The current link-loss calculation also blames the hop before a router that ignores direct probes.
 
@@ -123,7 +123,7 @@ The user's route was: hop 1 `172.16.0.1` with 0% loss, hop 2 `10.26.1.219` with 
 |---|---|
 | R-19 | Add an optional init-only field `long? SampleIntervalTicks` to `PathpingElevationRequest`. The 2.6.0 caller always sends the exact `SampleInterval.Ticks`. It still sends `SampleIntervalMs`, set to the interval truncated to whole milliseconds, for compatibility. When `SampleIntervalTicks` is present, helper 1.4.0 uses it; when it is absent, the helper uses `SampleIntervalMs`. |
 | R-20 | Helper validation accepts `SampleIntervalTicks` from 0 through 60,000 ms (600,000,000 ticks), matching the existing limit of `SampleIntervalMs`, and rejects negative or larger values. The existing validation of `SampleIntervalMs` stays. |
-| R-21 | The helper serializes the whole `PathpingResult` and each progress `PathpingHop` with `ElevationProtocol.JsonOptions`. After the helper is rebuilt against 2.6.0, both already carry `SampleDetails`, `Status`, `RateLimitSuspected` and the nullable link loss. No separate result mapping is needed. The caller returns these fields unchanged to its caller. |
+| R-21 | The helper serializes the whole `PathpingResult` and each progress `PathpingHop` with `ElevationProtocol.JsonOptions`. After the helper is rebuilt against 2.6.0, both already carry `SampleDetails`, `Status`, `RateLimitSuspected` and the nullable link loss. No separate result mapping is needed. The caller returns these fields unchanged to its caller. The result also carries `DiscoveryElapsed`, `SamplingElapsed` and `TotalElapsed` (R-34). |
 | R-22 | JSON size: use compact JSON objects with the existing camel-case names and omit null fields. Do not add addresses, payloads or diagnostic text to each sample. A typical result of 1,000 samples × 30 hops is about 2.5 MB of sample data (about 82 bytes per sample). The test requires the final serialized result at 1,000 × 30 to be at most 4 MiB, well below the existing 16 MiB response frame limit. A single progress frame carries at most one hop, about 85 KB. No field is dropped and no frame limit changes. |
 | R-23 | Release `Vestigium.Helpers.Network.Elevated` 1.4.0, including the host and `app.manifest`. Protocol version stays 1. Pair 2.6.0 with 1.4.0. |
 
@@ -144,12 +144,44 @@ This follow-up stays in vPathPing PR01. It does not create a new Suite slice.
 |---|---|
 | S-01 | Add `--ping-rate N/time`, default `30/1s`. N is the number of samples per hop, from 1 to 1,000. The time is a positive number followed by `ms`, `s` or `m`. Examples: `--ping-rate 30/1s`, `--ping-rate 30/1000ms`, `--ping-rate 300/5s`, `--ping-rate 60/1m`. Set `SamplesPerHop = N` and `SampleInterval = time / N`, using exact ticks. The command, its aliases and the options ignore case, both at the `vestigium` prompt and on the direct command line, and the time units ignore case (`30/1S`, `30/1000MS`, `60/1M`). |
 | S-02 | Reject an invalid or zero N, N above 1,000, a zero or negative time, a missing time, or an unknown unit with a usage error (exit 2). `--ping-rate` cannot be combined with `--samples` or `--interval`; combining them is a usage error that says to use one or the other. The existing `--samples` and `--interval` options remain and override the corresponding default value when used without `--ping-rate`. `--samples` accepts up to 1,000. A single sample is sent immediately. |
-| S-03 | Add a separate **Statistics** table to the console output and a **Statistics** sheet to the Excel export, with one row per hop. Compute the values with `Vestigium.Helpers.Analytics` from the successful samples of that hop: median, 95th percentile, 99th percentile, jitter and a 95% confidence interval. Jitter is the mean of the absolute differences between consecutive successful round-trip times, in sequence order. Lost samples are excluded from latency statistics. Show `-` when there is not enough data. JSON export includes the samples and statistics. |
+| S-03 | Add a separate **Statistics** table to the console output and a **Statistics** sheet to the Excel export, with one row per hop. Compute the values with `Vestigium.Helpers.Analytics` from the successful samples of that hop. The columns, in order, are: **Hop**, **Address**, **Pings**, **Loss %**, **Min**, **Median**, **Avg**, **95th pct**, **Max**, **Jitter**, **Avg 95% range**, **Ping span**, **Verdict**. **Pings** is the number of samples sent. **Jitter** is the mean of the absolute differences between consecutive successful round-trip times, in sequence order. **Avg 95% range** is the 95% confidence interval of the average round-trip time. **Ping span** is `PathpingHop.SampleSpan`. Lost samples are excluded from latency statistics. Show `-` when there is not enough data. JSON export includes the samples, the phase timings, the sample spans and the statistics. The JSON export writes `SampleSpan` explicitly, because the library omits that derived property from its own JSON. |
 | S-04 | Add highlights to the Excel **Overview** sheet: destination median and 95th percentile, the hop with the highest jitter, the hop with the highest link loss, and the number of hops with `NoDirectReply` and with suspected rate limiting. |
 | S-05 | Show **Completed in** in a readable format: `850 ms`, `10.2 s`, `2 min 5.3 s`, `1 h 2 min 5 s`, `1 d 3 h 2 min`. Use whole milliseconds below 1 second; seconds with one decimal below 1 minute; minutes and seconds with one decimal below 1 hour; hours, minutes and whole seconds below 1 day; and days, hours and minutes from 1 day. If rounding reaches the next unit, show the next format (for example, 999.6 ms becomes `1.0 s`). Use the same value in the console and the Overview sheet. |
 | S-06 | Add a **Status** column to the hop table and exports. Show `Responding`, `No direct reply` and `No reply` for the final statuses, and add `Rate limiting suspected` when `RateLimitSuspected` is true. Show `-` for a null link loss. The existing loss column still shows each hop's own loss. |
 | S-07 | If the export file is open or locked by another program, print a plain message without a stack trace: `Cannot export to "<path>" because the file is open in another program or locked. Close the file and try again.` Keep the results already shown on the console and exit with code 3. |
-| S-08 | Update vPathPing PR01's documentation, help text and tests for S-01 to S-07, together with the progress change already recorded by Helpers.Network PR18 if it is still outstanding. |
+| S-08 | Update vPathPing PR01's documentation, help text and tests for S-01 to S-12, together with the progress change already recorded by Helpers.Network PR18 if it is still outstanding. |
+| S-09 | Show these rows, in this order, in both the console summary and the Excel **Overview** sheet: **Route discovery** (`DiscoveryElapsed`), **Sampling** (`SamplingElapsed`), **Expected sampling**, and **Completed in**. **Expected sampling** shows (N − 1) × interval plus up to one timeout, for example `967 ms + up to 4.0 s timeout`, using the effective N, interval and timeout of that run. Add a short note that route discovery and sampling overlap, so their times should not be added together. Use the duration format in S-05. If a timing is missing because an older helper returned the result, show `-`. **Completed in** shows `TotalElapsed`, and falls back to the time measured by the command only when `TotalElapsed` is missing. For an elevated run, add a note that the timings were measured by the elevated helper. |
+| S-10 | Set each Statistics row's **Verdict** using the verdict rules below this table. |
+| S-11 | After the Statistics table, show a path summary on the console and in the **Overview** sheet: end-to-end median, end-to-end 95th percentile, end-to-end jitter, overall loss, worst hop and its reason, and a one-line verdict. End-to-end values and overall loss come from the destination hop when the destination was reached. If it was not reached, use the last answering hop and label the values with that hop. Do not add the losses of all hops together, because that counts the same loss more than once. The worst hop is the **Losing packets** hop with the highest loss; if there is none, it is the **Some jitter** hop with the highest jitter. Show the hop number, address and reason, for example `Hop 4 (192.0.2.4): 20% packet loss`, or `None` if there is no such hop. The one-line verdict follows the destination, for example `Path is good.`, `Path has some jitter.`, `Path is losing 20% of packets.` or `Destination was not reached.` If the destination has no loss but some routers ignore or limit direct replies, add `Some routers did not answer every direct ping; the destination shows no packet loss.` |
+| S-12 | The Excel workbook has exactly these tabs, in this order: **Overview**, **Hops**, **Statistics**, **Samples**. **Samples** has one row per sent ping, ordered by hop and then sequence, with columns **Hop**, **Address**, **Sequence**, **Sent offset ms**, **Round-trip ms**, **Lost**, and **Status**. A lost ping has an empty round-trip cell. A hop that was not sampled adds no rows. |
+
+#### Statistics Verdict Rules
+
+| Order | Condition | Verdict |
+|---|---|---|
+| 1 | `Status` is `NoDirectReply`. | No reply (passes traffic) |
+| 2 | `RateLimitSuspected` is true. | Rate-limited (not a real problem) |
+| 3 | The hop lost one or more samples, or its `Status` is `NoReply`. | Losing packets |
+| 4 | Jitter is at least 10 ms and at least 25% of the hop's median round-trip time. | Some jitter |
+| 5 | Otherwise. | Good |
+
+Use the first matching rule. The jitter threshold is a vPathPing display default. The library does not compute verdicts.
+
+### 3.7 Phase Timings and Sample Span
+
+The user wants the run split into route discovery and sampling, to verify the sampling rate.
+
+| ID | Requirement |
+|---|---|
+| R-28 | Add three init-only properties to `PathpingResult`: `TimeSpan? DiscoveryElapsed`, `TimeSpan? SamplingElapsed` and `TimeSpan? TotalElapsed`. They use the run's monotonic `Stopwatch`. Every result produced by 2.6.0 sets all three, except for the caller-built partial elevated results described in R-34. They are `null` when the result comes from an older helper. In JSON they are `discoveryElapsed`, `samplingElapsed` and `totalElapsed`, in the standard System.Text.Json `TimeSpan` format. |
+| R-29 | **DiscoveryElapsed** starts immediately before the route walk (the `IcmpTraceEngine` job) starts and ends when that walk finishes, whether it completes, is cancelled or times out. It includes target resolution and any protocol fallback inside that walk. Capture the end inside `RunWalkAsync`, when the walk itself finishes, not later when the coordinator reads the event. |
+| R-30 | **SamplingElapsed** starts immediately before the first sample is sent to any hop and ends when the last sample, across all hops, finishes with a reply, an error, a timeout or cancellation. It covers ICMP, UDP and TCP. It excludes discovery probes, the time before the first sample, any discovery that continues after the last sample finished, and the final link-loss calculation. Capture each finish inside the sample task, as soon as its probe returns. If no sample is sent, it is zero. |
+| R-31 | **TotalElapsed** starts at the beginning of `PathpingEngine.RunAsync` and ends after discovery and sampling have finished, callbacks have returned and link loss has been computed, immediately before the result is built. It does not include rendering or exporting a report. |
+| R-32 | Discovery and sampling overlap, since PR18. Do not add `DiscoveryElapsed` and `SamplingElapsed` to compute the total. Total elapsed is at least as long as each of the other two. When cancellation or `MaxDuration` ends the run, each phase that started ends when it actually stops. If discovery did not start, or no sample was sent, that phase is zero. |
+| R-33 | Add a computed read-only property `TimeSpan? SampleSpan` to `PathpingHop`. It is the last sample's `SentOffsetMs` minus the first sample's `SentOffsetMs` in `SampleDetails`, converted from milliseconds to `TimeSpan`. With one sample it is zero; with no samples it is `null`. Mark it `[JsonIgnore]`, because it is derived again after deserialization. It measures only the time between sending the first and last samples and does not include waiting for the last reply. When N samples are sent, it is about (N − 1) × `SampleInterval`: for 30 samples at 1 s / 30, 29 × 33.3333 ms = about 0.967 s. |
+| R-34 | The elevated helper measures all three timings for the path ping it runs and writes them into its `PathpingResult`. The caller deserializes that result and returns all three unchanged, together with the samples from which each hop's `SampleSpan` is derived. All three describe the helper's run; they do not include the caller's initial refused attempt or the time to start the helper. If the caller builds a partial result itself because it was cancelled while waiting, or because too little time remained to send a request, it sets `TotalElapsed` from its own clock and leaves `DiscoveryElapsed` and `SamplingElapsed` null, because the helper did not return those measurements. |
+
+`SamplingElapsed` covers all hops. When all hops can sample at the same time, it is about one hop's sample span plus the time for the last reply or timeout. When `ParallelHops` is smaller than the number of discovered hops, later hops wait for a free place, and `SamplingElapsed` can be longer.
 
 ## 4. Decisions
 
@@ -161,6 +193,8 @@ This follow-up stays in vPathPing PR01. It does not create a new Suite slice.
 | Q-04 | 2026-12-31 | Resolved | Design | Elevated moves to 1.4.0 and gets the optional request field `SampleIntervalTicks`. | The existing request truncates the interval to whole milliseconds. The published 1.3.0 helper also has the old limit of 100 compiled in, because `MaxSamplesPerHop` is a `const`, and it does not produce the new result fields. |
 | Q-05 | 2026-12-31 | Resolved | Design | Store sent time as an offset from the run start and serialize ordinary JSON objects. | An offset comes from the monotonic clock and takes less space than a UTC timestamp. Ordinary objects at the maximum size stay well within the frame limit, so a custom array format is not needed. |
 | Q-06 | 2026-12-31 | Decided | User | vPathPing adds case-insensitive `--ping-rate N/time`, default 30 per second. | The caller gives a rate and the system calculates the interval. |
+| Q-07 | 2026-12-31 | Decided | User | Split the run into route discovery and sampling times, and return the total. | The user wants to verify that the sampling rate calculation is correct. |
+| Q-08 | 2026-12-31 | Resolved | Design | An elevated result keeps all three timings measured by the helper. | All three values then come from the same clock and are consistent with the helper's sample offsets. |
 
 ### 4.1 Compatibility
 
@@ -168,6 +202,7 @@ This follow-up stays in vPathPing PR01. It does not create a new Suite slice.
 
 - The new properties are init-only additions. Existing positional arguments keep their positions.
 - `SampleDetails`, `Status` and `RateLimitSuspected` default to an empty list, `Unknown` and `null`.
+- The three timing properties on `PathpingResult` are init-only additions and are optional in JSON.
 - An older helper (1.3.0) used with 2.6.0 rejects more than 100 samples, uses the whole-millisecond `SampleIntervalMs`, and returns no samples and the old link-loss values. Use Elevated 1.4.0 with 2.6.0.
 - An older caller used with helper 1.4.0 sends no `SampleIntervalTicks`; the helper uses `SampleIntervalMs`. An older caller that reads the helper's JSON directly can see a null or missing link loss.
 - Helper pairing remains recommended as 2.6.0 with 1.4.0.
@@ -197,7 +232,7 @@ The documentation is on `documentation/PR19-Pathping-Samples-and-Link-Loss`, fro
 | Part | Project | Description |
 |---|---|---|
 | PR19.01 | Vestigium.Helpers.Network | Review and squash-merge this documentation into `main`. |
-| PR19.02 | Vestigium.Helpers.Network | Record ordered per-sample data for ICMP, UDP and TCP, raise the sample limit to 1,000, and keep fractional-millisecond scheduling (R-01 to R-11). |
+| PR19.02 | Vestigium.Helpers.Network | Record ordered per-sample data for ICMP, UDP and TCP, raise the sample limit to 1,000, keep fractional-millisecond scheduling, and record phase timings and sample spans (R-01 to R-11, R-28 to R-33). |
 | PR19.03 | Vestigium.Helpers.Network | Compute link loss between consecutive answering hops and add the hop status and rate-limit flag (R-12 to R-18). |
 | PR19.04 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Forward the exact interval to the elevated helper, accept 1,000 samples in helper validation, and return samples and the new hop fields (R-19 to R-23). |
 | PR19.05 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR19 tests, update existing tests for the new limits, link loss and versions, and run the tests from source on Windows, Linux and macOS (R-24). |
@@ -216,3 +251,4 @@ The documentation is on `documentation/PR19-Pathping-Samples-and-Link-Loss`, fro
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 31 Dec 2026 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR19: Pathping Samples and Link Loss. |
+| 2 | 31 Dec 2026 | Nathaniel Wilkinson | Added phase timings, per-hop sample span, and the vPathPing statistics layout, path summary and workbook tabs. |

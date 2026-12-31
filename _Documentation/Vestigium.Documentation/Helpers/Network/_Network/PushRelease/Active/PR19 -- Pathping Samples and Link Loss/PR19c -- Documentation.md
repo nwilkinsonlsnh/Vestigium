@@ -20,17 +20,17 @@ As in PR17 and PR18, the living documents and package READMEs are updated at clo
 
 | Document | Change |
 |---|---|
-| `_Documentation/Vestigium.Documentation/Helpers/Network/_Network/Application/Requirements-Rev1a.md` | Record per-sample data, the limit of 1,000 samples per hop, fractional intervals, and the new link-loss rules and hop statuses. Record the breaking change of `LinkLossPercent` to `double?`. The roadmap lists PR19 with version 2.6.0, together with `Vestigium.Helpers.Network.Elevated` 1.4.0, before the `later` row. |
-| `_Documentation/Vestigium.Documentation/Helpers/Network/_Network/Application/DesignSpec-Rev-1a.md` | `PathpingSample`, the new `PathpingHop` fields, scheduling from hop start with ticks, link-loss calculation, and version 2.6.0. |
-| `_Documentation/Vestigium.Documentation/Helpers/Network/Elevated/Application/Requirements-Rev1a.md` | Version 1.4.0 and its dependency on 2.6.0. Record 1,000 samples per hop, `SampleIntervalTicks`, and samples in progress and result frames. |
-| `_Documentation/Vestigium.Documentation/Helpers/Network/Elevated/Application/DesignSpec-Rev-1a.md` | Status names Helpers.Network PR19 (1.4.0). Update the validator and dispatcher rows for the new sample limit and optional ticks field, and record the JSON size at 1,000 samples × 30 hops. |
-| `Helpers/Network/Vestigium.Helpers.Network/README.md` | Version 2.6.0. Describe `SampleDetails` and how callers can use it with `Vestigium.Helpers.Analytics`, 1,000 samples per hop, fractional intervals, and the new link-loss rules. State the breaking change and how callers handle `null`. |
-| `Helpers/Network/Vestigium.Helpers.Network.Elevated/README.md` | Version 1.4.0, its dependency on `Vestigium.Helpers.Network` 2.6.0, and the fractional interval and samples carried by the helper. Recommend pairing 2.6.0 with 1.4.0. |
+| `_Documentation/Vestigium.Documentation/Helpers/Network/_Network/Application/Requirements-Rev1a.md` | Record per-sample data, the limit of 1,000 samples per hop, fractional intervals, and the new link-loss rules and hop statuses. Record the breaking change of `LinkLossPercent` to `double?`. The roadmap lists PR19 with version 2.6.0, together with `Vestigium.Helpers.Network.Elevated` 1.4.0, before the `later` row. Record the three phase timings and `SampleSpan`. |
+| `_Documentation/Vestigium.Documentation/Helpers/Network/_Network/Application/DesignSpec-Rev-1a.md` | `PathpingSample`, the new `PathpingHop` fields, scheduling from hop start with ticks, link-loss calculation, and version 2.6.0. Define the start and end of discovery, sampling and total elapsed time. |
+| `_Documentation/Vestigium.Documentation/Helpers/Network/Elevated/Application/Requirements-Rev1a.md` | Version 1.4.0 and its dependency on 2.6.0. Record 1,000 samples per hop, `SampleIntervalTicks`, and samples in progress and result frames. The helper returns all three phase timings. |
+| `_Documentation/Vestigium.Documentation/Helpers/Network/Elevated/Application/DesignSpec-Rev-1a.md` | Status names Helpers.Network PR19 (1.4.0). Update the validator and dispatcher rows for the new sample limit and optional ticks field, and record the JSON size at 1,000 samples × 30 hops. Record that the phase timings pass through the result unchanged. |
+| `Helpers/Network/Vestigium.Helpers.Network/README.md` | Version 2.6.0. Describe `SampleDetails` and how callers can use it with `Vestigium.Helpers.Analytics`, 1,000 samples per hop, fractional intervals, and the new link-loss rules. State the breaking change and how callers handle `null`. Describe the phase timings, their overlap, and `SampleSpan`. |
+| `Helpers/Network/Vestigium.Helpers.Network.Elevated/README.md` | Version 1.4.0, its dependency on `Vestigium.Helpers.Network` 2.6.0, and the fractional interval and samples carried by the helper. Recommend pairing 2.6.0 with 1.4.0. The helper returns the phase timings. |
 
 Both package project files get `PackageReleaseNotes`:
 
-- `Vestigium.Helpers.Network` 2.6.0: returns every path ping sample, allows up to 1,000 samples per hop with fractional-millisecond intervals, and computes link loss only between hops that answer. Breaking change: `PathpingHop.LinkLossPercent` is now `double?` and is null when link loss cannot be computed. Windows, Linux and macOS.
-- `Vestigium.Helpers.Network.Elevated` 1.4.0: runs the path ping of `Vestigium.Helpers.Network` 2.6.0, accepts up to 1,000 samples per hop, keeps fractional-millisecond sample intervals, and returns every sample and the new hop statuses.
+- `Vestigium.Helpers.Network` 2.6.0: returns every path ping sample and the time spent on route discovery, sampling and the whole run, allows up to 1,000 samples per hop with fractional-millisecond intervals, and computes link loss only between hops that answer. Breaking change: `PathpingHop.LinkLossPercent` is now `double?` and is null when link loss cannot be computed. Windows, Linux and macOS.
+- `Vestigium.Helpers.Network.Elevated` 1.4.0: runs the path ping of `Vestigium.Helpers.Network` 2.6.0, accepts up to 1,000 samples per hop, keeps fractional-millisecond sample intervals, and returns every sample, the new hop statuses and the phase timings.
 
 This slice follows Helpers.Network PR18, the latest slice in the project's `Completed` folder, which holds PR15 through PR18. The Elevated changes are part of this slice and do not use an Elevated slice number. The Elevated `PushRelease/Active` folder keeps its `Placeholder.md`.
 
@@ -44,7 +44,7 @@ The separate PathPing PR01 documentation in `nwilkinsonlsnh/Vestigium.Suite` (Su
 2. Build and test from source on Windows, Linux and macOS, as `PR19b -- TestSuite.md` describes.
 3. Pack both packages locally and check the versions, the MIT license, the READMEs, the release notes and the Elevated dependency on 2.6.0.
 4. After the feature is squash-merged into `main`, the user publishes with vNugetPub: `Vestigium.Helpers.Network` 2.6.0 first, then `Vestigium.Helpers.Network.Elevated` 1.4.0. No one else publishes.
-5. In `nwilkinsonlsnh/Vestigium.Suite`, the open PathPing PR01 slice (Suite PR #76) moves to 2.6.0 and 1.4.0 and adds `--ping-rate`, the statistics table and sheet with Overview highlights, the Completed-in format, the new hop statuses and the plain export-locked message.
+5. In `nwilkinsonlsnh/Vestigium.Suite`, the open PathPing PR01 slice (Suite PR #76) moves to 2.6.0 and 1.4.0 and adds `--ping-rate`, the statistics table and sheet with Overview highlights, the Completed-in format, the new hop statuses, the plain export-locked message, the phase timing rows, the path summary and the Samples tab.
 
 ## 3. Website
 
@@ -55,3 +55,4 @@ The `Vestigium.Helpers.Network` and `Vestigium.Helpers.Network.Elevated` entries
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 31 Dec 2026 | Nathaniel Wilkinson | Initial draft documentation notes for PR19. |
+| 2 | 31 Dec 2026 | Nathaniel Wilkinson | Added phase timings, per-hop sample span, and the vPathPing statistics layout, path summary and workbook tabs. |

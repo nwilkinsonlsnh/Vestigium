@@ -24,7 +24,7 @@ The parts are the same as in section 8 of `PR19 -- Requirements.md`.
 | Part | Project | Description |
 |---|---|---|
 | PR19.01 | Vestigium.Helpers.Network | Review and squash-merge this documentation into `main`. |
-| PR19.02 | Vestigium.Helpers.Network | Record ordered per-sample data for ICMP, UDP and TCP, raise the sample limit to 1,000, and keep fractional-millisecond scheduling (R-01 to R-11). |
+| PR19.02 | Vestigium.Helpers.Network | Record ordered per-sample data for ICMP, UDP and TCP, raise the sample limit to 1,000, keep fractional-millisecond scheduling, and record phase timings and sample spans (R-01 to R-11, R-28 to R-33). |
 | PR19.03 | Vestigium.Helpers.Network | Compute link loss between consecutive answering hops and add the hop status and rate-limit flag (R-12 to R-18). |
 | PR19.04 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Forward the exact interval to the elevated helper, accept 1,000 samples in helper validation, and return samples and the new hop fields (R-19 to R-23). |
 | PR19.05 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR19 tests, update existing tests for the new limits, link loss and versions, and run the tests from source on Windows, Linux and macOS (R-24). |
@@ -95,6 +95,25 @@ Set the link loss passed to new `PathpingHop` constructions in `PathpingEngine` 
 
 No change to `ElevationFrame` limits or to the protocol version is needed.
 
-## 6. Versions (PR19.06)
+## 6. Phase Timings (PR19.02, PR19.04)
+
+1. Create one internal, thread-safe timing record at the start of each local `PathpingEngine.RunAsync`, using the existing `started` stopwatch.
+2. In `RunWalkAsync`, record discovery start immediately before `walkJob.RunAsync` and discovery end in a `finally` block, before writing `WalkFinishedEvent`.
+3. Pass the timing record to `SampleHopAsync`. When a sample is sent, use the same captured run offset for its `SentOffsetMs` and to update the earliest sample start.
+4. Update the latest sample finish in a `finally` block around each ICMP, UDP or TCP probe, including probes interrupted by cancellation. Use a lock or compare-and-swap so concurrent hops cannot lose an earlier start or a later finish.
+5. Hops beyond a discovered destination are cancelled and removed from the result. Their started probes still consumed sampling time, so include the time until those probes stop.
+6. After computing link loss, read `started.Elapsed` for `TotalElapsed` and attach all three values to `PathpingResult`.
+7. Add `PathpingHop.SampleSpan` as a computed property with `[System.Text.Json.Serialization.JsonIgnore]`:
+
+```csharp
+[JsonIgnore]
+public TimeSpan? SampleSpan => SampleDetails.Count == 0
+    ? null
+    : TimeSpan.FromMilliseconds(SampleDetails[^1].SentOffsetMs - SampleDetails[0].SentOffsetMs);
+```
+
+8. In `RunElevatedAsync`, return the helper's result without changing its timings. Set `TotalElapsed` on the early timeout result and on the partial result built after cancellation.
+
+## 7. Versions (PR19.06)
 
 Set the versions and release notes listed in `PR19c -- Documentation.md`.

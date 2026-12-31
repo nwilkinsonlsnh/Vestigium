@@ -42,6 +42,10 @@ Verification of the PR19 changes. The cases map to section 3 of `PR19 -- Require
 | U-14 | R-23 | Deserialize JSON from an older helper, without the new fields, into `PathpingHop`. | `SampleDetails` is empty, `Status` is `Unknown` and `RateLimitSuspected` is null. | All |
 | U-15 | R-25 | Project files and a local pack. | Network 2.6.0, Elevated 1.4.0, host 1.4.0, manifest 1.4.0.0, MIT, release notes naming the breaking change, Elevated depends on 2.6.0. | All |
 | U-16 | R-24 | Existing PR15 to PR18 path ping tests. | They pass after the updates in section 2.1. | All |
+| U-17 | R-28 to R-33 | Fake transport, one hop, 30 samples, interval 1 s / 30, timeout 300 ms. Run once with every sample answered after 20 ms, and once with every sample timed out. | In both runs, `SampleSpan` is about 0.967 s: at least 0.950 s and at most 1.167 s. `SampleSpan` equals the last sent offset minus the first. `SamplingElapsed` is at least `SampleSpan` and no more than `SampleSpan` + timeout + 300 ms scheduling tolerance. The lost run takes about 1.267 s. `TotalElapsed` is at least `DiscoveryElapsed` and at least `SamplingElapsed`. | All |
+| U-18 | R-28, R-29, R-30, R-32 | Two hops: the first is discovered and starts sampling while discovery of the second is held; another run where all samples finish before discovery finishes; cancel and expire `MaxDuration` in further runs; a run where no sample is sent. | Discovery and sampling each measure only their own start and end. Sampling does not extend until a later discovery end. Discovery does not extend until a later sampling end. Cancelled and timed-out runs return all three timings. A run with no samples has `SamplingElapsed` zero. | All |
+| U-19 | R-33, R-34 | Elevated round trip through the real dispatcher and `ElevationFrame`, with a fake transport and delayed discovery. | The JSON result contains `discoveryElapsed`, `samplingElapsed` and `totalElapsed`, all greater than zero. The deserialized result has exactly the same three values. On Linux, forwarding through the caller returns those same three values to the caller. Each hop's `SampleSpan` is recomputed from the returned samples and equals the helper's value. Older helper JSON without these fields deserializes with all three timings null. | All; the forwarding check on Linux only |
+| U-20 | R-33 | Build hops with zero, one and three samples. | `SampleSpan` is null, zero, and the difference between the first and last sent offsets, respectively. | All |
 
 For U-11, write the dispatcher and frame round trip on all platforms. The part that forces Linux ICMP refusal is a Linux-only test.
 
@@ -64,6 +68,7 @@ For U-11, write the dispatcher and frame round trip on all platforms. The part t
 | T-02 | R-19 to R-23 | On Linux, run an elevated path ping with 150 samples per hop and a fractional interval. | The helper accepts the request and returns all samples. | Pending. |
 | T-03 | S-01 to S-07 | After publishing, run the updated vPathPing with `--PING-RATE 30/1S --export <file>.xlsx`, then repeat while the workbook is open in another program. | Statistics table and sheet are produced, the duration is readable, and the second export prints the plain locked-file message. | Pending. |
 | T-04 | R-26 | The user publishes the packages with vNugetPub. | 2.6.0 and 1.4.0 are on NuGet. | Pending. |
+| T-05 | R-28 to R-34, S-09 to S-12 | Run the updated vPathPing with the default `--ping-rate 30/1s` and export a workbook. | Route discovery, Sampling, Expected sampling and Completed in are shown. Ping span is about 967 ms for each hop. The workbook has Overview, Hops, Statistics and Samples tabs. | Pending. |
 
 ## 5. Not covered
 
@@ -75,3 +80,4 @@ For U-11, write the dispatcher and frame round trip on all platforms. The part t
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 31 Dec 2026 | Nathaniel Wilkinson | Initial draft of the PR19 test cases. |
+| 2 | 31 Dec 2026 | Nathaniel Wilkinson | Added phase timings, per-hop sample span, and the vPathPing statistics layout, path summary and workbook tabs. |
