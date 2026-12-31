@@ -141,14 +141,13 @@ public sealed class PR18WindowsAsyncPathpingTests(ITestOutputHelper output)
             OnHop = h => onHopOrder.Add(h.Ttl)
         };
 
-        var job = NetworkHelper.Pathping("198.51.100.10", options);
-        job.ProgressChanged += (_, p) =>
+        var progress = new SyncProgress(p =>
         {
             if (p.Phase == "Sample")
                 progressOrder.Add(p.Sequence);
-        };
+        });
 
-        var result = await job.RunAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        var result = await PathpingEngine.RunAsync("u18", "198.51.100.10", options, CancellationToken.None, progress).WaitAsync(TimeSpan.FromSeconds(15));
         var doneAt = Stopwatch.GetTimestamp();
 
         foreach (var t in timers)
@@ -193,5 +192,10 @@ public sealed class PR18WindowsAsyncPathpingTests(ITestOutputHelper output)
         while (WindowsIcmpTransport.ActiveAsyncOperations > 0 && DateTime.UtcNow < settleDeadline)
             await Task.Delay(10);
         Assert.Equal(0, WindowsIcmpTransport.ActiveAsyncOperations);
+    }
+
+    private sealed class SyncProgress(Action<NetworkProgress> onReport) : IProgress<NetworkProgress>
+    {
+        public void Report(NetworkProgress value) => onReport(value);
     }
 }

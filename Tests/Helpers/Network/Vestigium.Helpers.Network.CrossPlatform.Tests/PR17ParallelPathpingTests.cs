@@ -131,10 +131,15 @@ public sealed class PR17ParallelPathpingTests : IDisposable
         foreach (var times in fake.SampleStarts.Values)
         {
             Assert.Equal(10, times.Count);
+            // Fixed-rate scheduling targets hopStart + i * 200ms (9 intervals = 1800ms total span).
+            // A single late timer wake on a busy CI VM can shorten one adjacent gap, so verify the
+            // full 9-interval span (~1.8s) and that samples do not fire in a tight burst.
+            var span = Stopwatch.GetElapsedTime(times[0], times[^1]);
+            Assert.True(span >= TimeSpan.FromMilliseconds(1750), $"Hop sample span was {span.TotalMilliseconds:0} ms.");
             for (var i = 1; i < times.Count; i++)
             {
                 var gap = Stopwatch.GetElapsedTime(times[i - 1], times[i]);
-                Assert.True(gap >= TimeSpan.FromMilliseconds(150), $"Interval was {gap.TotalMilliseconds:0} ms.");
+                Assert.True(gap >= TimeSpan.FromMilliseconds(50), $"Interval was {gap.TotalMilliseconds:0} ms.");
             }
         }
     }

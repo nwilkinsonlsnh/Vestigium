@@ -247,14 +247,13 @@ public sealed class PR18PipelinedPathpingTests : IDisposable
         options.MaxHops = 5;
         options.OnHop = h => onHopOrder.Add(h.Ttl);
 
-        var job = NetworkHelper.Pathping("198.51.100.20", options);
-        job.ProgressChanged += (_, p) =>
+        var progress = new SyncProgress(p =>
         {
             if (p.Phase == "Sample")
                 progressOrder.Add((p.Sequence, p.Sent, p.Received));
-        };
+        });
 
-        var result = await job.RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        var result = await PathpingEngine.RunAsync("u08", "198.51.100.20", options, CancellationToken.None, progress).WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal([1, 2, 3, 4, 5], onHopOrder);
         Assert.Equal([1, 2, 3, 4, 5], result.Hops.Select(h => h.Ttl));
