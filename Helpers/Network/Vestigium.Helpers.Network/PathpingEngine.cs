@@ -576,7 +576,7 @@ internal static class PathpingEngine
             }
             else if (targetIp is not null)
             {
-                sampleTasks.Add(SendFallbackSampleAsync(targetIp, protocol, timeoutMs, hop.Ttl, sampleIndex, options, runToken));
+                sampleTasks.Add(SendFallbackSampleAsync(targetIp, protocol, timeoutMs, hop, sampleIndex, options, runToken));
             }
         }
 
@@ -641,8 +641,8 @@ internal static class PathpingEngine
         IPAddress targetIp,
         ProbeProtocol protocol,
         int timeoutMs,
-        int ttl,
-        int sampleIndex,
+        IcmpTraceHop hop,
+        int i,
         PathpingOptions options,
         CancellationToken runToken)
     {
@@ -650,8 +650,8 @@ internal static class PathpingEngine
         {
             // R-34: UDP and TCP samples are sent to the target with the hop's TTL.
             var probe = protocol == ProbeProtocol.Udp
-                ? await IcmpTraceEngine.UdpProbeCoreAsync(targetIp, timeoutMs, ttl, sampleIndex, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false)
-                : await IcmpTraceEngine.TcpProbeCoreAsync(targetIp, options.TcpPort, timeoutMs, ttl, sampleIndex, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false);
+                ? await IcmpTraceEngine.UdpProbeCoreAsync(targetIp, timeoutMs, hop.Ttl, i, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false)
+                : await IcmpTraceEngine.TcpProbeCoreAsync(targetIp, options.TcpPort, timeoutMs, hop.Ttl, i, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false);
             return (true, SampleHit(probe) ? probe.RoundtripTimeMs : null);
         }
         catch (OperationCanceledException)

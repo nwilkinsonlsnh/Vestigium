@@ -169,8 +169,7 @@ public sealed class PR17ParallelPathpingTests : IDisposable
             foreach (var times in custom.SampleStarts.Values)
             {
                 Assert.Equal(3, times.Count);
-                for (var i = 1; i < times.Count; i++)
-                    Assert.True(Stopwatch.GetElapsedTime(times[i - 1], times[i]) >= TimeSpan.FromMilliseconds(35));
+                Assert.True(Stopwatch.GetElapsedTime(times[0], times[^1]) >= TimeSpan.FromMilliseconds(85));
             }
         }
     }

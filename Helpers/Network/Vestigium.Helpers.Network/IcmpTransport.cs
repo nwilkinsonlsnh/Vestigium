@@ -290,6 +290,7 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
         var headerSize = family == AddressFamily.InterNetworkV6 ? 36 : Marshal.SizeOf<IcmpEchoReplyNative>();
         var replySize = (uint)(headerSize + Math.Max(request.Payload.Length, 64) + 64);
         var state = new AsyncEchoState(request, family, icmpHandle, replySize, hooks);
+        var pending = false;
 
         try
         {
@@ -305,7 +306,8 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
             var ret = state.StartNative(out var winErr);
             if (ret == ErrorIoPending || (ret == 0 && winErr == ErrorIoPending))
             {
-                // Native call is pending; release starter's ref and await the event callback or cancellation.
+                // Native call is pending; buffers and handle stay alive until OnSignaled runs.
+                pending = true;
                 state.ReleaseRef();
                 using var cancelReg = token.Register(static s => ((AsyncEchoState)s!).OnCancelled(), state);
                 return await state.Task.ConfigureAwait(false);
@@ -323,6 +325,7 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
             // otherwise parse directly and release immediately.
             if (state.Event.WaitOne(0))
             {
+                pending = true;
                 state.ReleaseRef();
                 using var cancelReg = token.Register(static s => ((AsyncEchoState)s!).OnCancelled(), state);
                 return await state.Task.ConfigureAwait(false);
@@ -333,7 +336,7 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
             state.ReleaseImmediately();
             return syncReply;
         }
-        catch
+        catch when (!pending)
         {
             state.ReleaseImmediately();
             throw;
