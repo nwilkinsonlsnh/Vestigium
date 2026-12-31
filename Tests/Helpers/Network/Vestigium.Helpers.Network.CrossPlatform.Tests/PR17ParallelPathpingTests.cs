@@ -152,12 +152,7 @@ public sealed class PR17ParallelPathpingTests : IDisposable
         {
             var options = Options(samples: 3);
             options.SampleInterval = TimeSpan.Zero;
-            await NetworkHelper.Pathping("198.51.100.20", options).RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
-            foreach (var times in zero.SampleStarts.Values)
-            {
-                for (var i = 1; i < times.Count; i++)
-                    Assert.True(Stopwatch.GetElapsedTime(times[i - 1], times[i]) < TimeSpan.FromMilliseconds(40));
-            }
+            Assert.Throws<ArgumentOutOfRangeException>(() => NetworkHelper.Pathping("198.51.100.20", options));
         }
 
         var custom = new RouteTransport(3);
@@ -212,15 +207,15 @@ public sealed class PR17ParallelPathpingTests : IDisposable
     {
         var fake = new RouteTransport(3) { ReverseSamples = true, LostSamples = { [1] = 0, [2] = 5, [3] = 2 } };
         using var _t = IcmpTransportFactory.UseForTests(fake);
-        var callbackLoss = new List<double>();
+        var callbackLoss = new List<double?>();
         var options = Options(samples: 10);
         options.OnHop = hop => callbackLoss.Add(hop.LinkLossPercent);
         var result = await NetworkHelper.Pathping("198.51.100.20", options).RunAsync().WaitAsync(TimeSpan.FromSeconds(10));
 
-        Assert.All(callbackLoss, loss => Assert.Equal(0, loss));
+        Assert.All(callbackLoss, loss => Assert.Null(loss));
         Assert.Equal(50, result.Hops[0].LinkLossPercent);
         Assert.Equal(0, result.Hops[1].LinkLossPercent);
-        Assert.Equal(0, result.Hops[2].LinkLossPercent);
+        Assert.Null(result.Hops[2].LinkLossPercent);
     }
 
     [Fact]
@@ -244,7 +239,7 @@ public sealed class PR17ParallelPathpingTests : IDisposable
                 MaxHops = 2,
                 ProbesPerHop = 1,
                 SamplesPerHop = 2,
-                SampleInterval = TimeSpan.Zero,
+                SampleInterval = TimeSpan.FromMilliseconds(1),
                 Timeout = TimeSpan.FromMilliseconds(200),
                 ResolveNames = false
             }).RunAsync().WaitAsync(TimeSpan.FromSeconds(10));
@@ -570,7 +565,7 @@ public sealed class PR17ParallelPathpingTests : IDisposable
             var result = await NetworkHelper.Pathping(target, new PathpingOptions
             {
                 SamplesPerHop = 2,
-                SampleInterval = TimeSpan.Zero,
+                SampleInterval = TimeSpan.FromMilliseconds(1),
                 ResolveNames = false,
                 Timeout = TimeSpan.FromMilliseconds(500)
             }).RunAsync().WaitAsync(TimeSpan.FromSeconds(15));
@@ -587,7 +582,7 @@ public sealed class PR17ParallelPathpingTests : IDisposable
         MaxHops = 12,
         ProbesPerHop = 1,
         SamplesPerHop = samples,
-        SampleInterval = TimeSpan.Zero,
+        SampleInterval = samples > 1 ? TimeSpan.FromMilliseconds(1) : TimeSpan.Zero,
         Protocol = ProbeProtocol.Icmp,
         ResolveNames = false
     };

@@ -282,16 +282,16 @@ public sealed class PR18PipelinedPathpingTests : IDisposable
         };
         using var _t = IcmpTransportFactory.UseForTests(fake);
 
-        var callbackLoss = new List<double>();
+        var callbackLoss = new List<double?>();
         var options = Options(samples: 10);
         options.MaxHops = 3;
         options.OnHop = h => callbackLoss.Add(h.LinkLossPercent);
 
         var result = await NetworkHelper.Pathping("198.51.100.20", options).RunAsync().WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.All(callbackLoss, l => Assert.Equal(0, l));
+        Assert.All(callbackLoss, l => Assert.Null(l));
         Assert.Equal(50.0, result.Hops[0].LinkLossPercent);
         Assert.Equal(0.0, result.Hops[1].LinkLossPercent);
-        Assert.Equal(0.0, result.Hops[2].LinkLossPercent);
+        Assert.Null(result.Hops[2].LinkLossPercent);
     }
 
     [Fact]
@@ -441,7 +441,7 @@ public sealed class PR18PipelinedPathpingTests : IDisposable
         MaxHops = 10,
         ProbesPerHop = 1,
         SamplesPerHop = samples,
-        SampleInterval = TimeSpan.Zero,
+        SampleInterval = samples > 1 ? TimeSpan.FromMilliseconds(1) : TimeSpan.Zero,
         Protocol = ProbeProtocol.Icmp,
         ResolveNames = false
     };

@@ -1,6 +1,6 @@
 # Vestigium.Helpers.Network.Elevated
 
-Cross-platform elevated network helper for `Vestigium.Helpers.Network` (1.3.0, depends on `Vestigium.Helpers.Network` 2.5.0).
+Cross-platform elevated network helper for `Vestigium.Helpers.Network` (1.4.0, depends on `Vestigium.Helpers.Network` 2.6.0; pair 2.6.0 with 1.4.0).
 
 Runs only the fixed allow-list of privileged network operations in a short-lived elevated helper process (`Vestigium.Helpers.Network.Elevated.Host`) while keeping the host application unprivileged.
 
@@ -40,7 +40,8 @@ For a single command (`vestigium --enable <tool> ...`), pass `ElevationSessionKi
 | `IcmpEcho` | Raw ICMP echo (vPing) |
 | `Trace` | ICMP/UDP/TCP traceroute (vTrace) |
 | `PathMtu` | Path MTU discovery (vTrace `--mtu`), forwarding `LimitToAdapterMtu` and `StartWithMaxPayload` within one shared search budget |
-| `Pathping` | Combined trace + per-hop loss/latency (vPathPing). The helper runs the whole pipelined path ping, including discovery and sampling, accepts optional `ParallelHops`, and sends each sampled-hop progress frame when that hop finishes. |
+| `Pathping` | Combined trace + per-hop loss/latency (vPathPing). Runs up to 1,000 samples per hop with fractional-millisecond `SampleIntervalTicks`, enforces `>= 1 ms` when `SamplesPerHop > 1` (default 100 samples every 10 ms), and returns per-sample details, hop statuses, and phase timings. |
+| `IcmpEchoSeries` | Paced, non-blocking echo series to one target (up to 10,000 echoes, at most 1,000/s) with live `IcmpEchoSeriesProgress` frames and timings. Requires Elevated 1.4.0. |
 | `GetConnections` | Active TCP/UDP connections with process owners (vNetstat) |
 | `ProbeNeighbor` | ARP/NDP neighbor probe when access is refused (vArp) |
 | `ReleaseDhcp` | Release DHCP lease for an existing interface (vIpConfig `/release`) |

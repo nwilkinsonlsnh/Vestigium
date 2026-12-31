@@ -47,11 +47,27 @@ internal interface IIcmpTransport
 
     Task<IcmpProbeReply> SendSampleAsync(IcmpProbeRequest request, CancellationToken token)
         => SendAsync(request, token);
+
+    /// <summary>Returns an error message if the current process cannot open ICMP sockets/handles, or <c>null</c> if allowed.</summary>
+    string? CheckAccess(AddressFamily family) => null;
 }
 
 internal static class IcmpTransportFactory
 {
     private static readonly AsyncLocal<IIcmpTransport?> TestOverride = new();
+    private static readonly AsyncLocal<Func<string, RouteFamily, string?, CancellationToken, Task<IPAddress>>?> ResolverOverride = new();
+
+    internal static IDisposable UseResolverForTests(Func<string, RouteFamily, string?, CancellationToken, Task<IPAddress>> resolver)
+    {
+        var previous = ResolverOverride.Value;
+        ResolverOverride.Value = resolver;
+        return new ResolverScope(previous);
+    }
+
+    private sealed class ResolverScope(Func<string, RouteFamily, string?, CancellationToken, Task<IPAddress>>? previous) : IDisposable
+    {
+        public void Dispose() => ResolverOverride.Value = previous;
+    }
 
     public static IIcmpTransport Current =>
         TestOverride.Value ?? NetworkPlatform.Dispatch<IIcmpTransport>(
@@ -78,6 +94,9 @@ internal static class IcmpTransportFactory
         string? sourceAddress,
         CancellationToken token)
     {
+        if (ResolverOverride.Value is { } resolver)
+            return await resolver(target, family, sourceAddress, token).ConfigureAwait(false);
+
         if (IPAddress.TryParse(target, out var literal))
         {
             if (family == RouteFamily.Pv4 && literal.AddressFamily != AddressFamily.InterNetwork)
@@ -154,6 +173,8 @@ internal static class IcmpTransportFactory
 internal sealed class UnsupportedIcmpTransport : IIcmpTransport
 {
     public static readonly UnsupportedIcmpTransport Instance = new();
+
+    public string? CheckAccess(AddressFamily family) => "ICMP transport is not supported on this operating system.";
 
     public Task<IcmpProbeReply> SendAsync(IcmpProbeRequest request, CancellationToken token)
         => Task.FromResult(new IcmpProbeReply(
@@ -250,6 +271,21 @@ internal sealed class WindowsIcmpTransport : IIcmpTransport
             : SendV4(request, source), CancellationToken.None);
 
         return await task.WaitAsync(token).ConfigureAwait(false);
+    }
+
+    public string? CheckAccess(AddressFamily family)
+    {
+        if (AsyncHooks.Value is not null)
+            return null;
+        var handle = family == AddressFamily.InterNetworkV6 ? Icmp6CreateFile() : IcmpCreateFile();
+        if (handle == IntPtr.Zero || handle == new IntPtr(-1))
+        {
+            var err = Marshal.GetLastWin32Error();
+            var fn = family == AddressFamily.InterNetworkV6 ? "Icmp6CreateFile" : "IcmpCreateFile";
+            return $"{fn} failed (Win32 {err}).";
+        }
+        IcmpCloseHandle(handle);
+        return null;
     }
 
     public Task<IcmpProbeReply> SendSampleAsync(IcmpProbeRequest request, CancellationToken token)
@@ -985,6 +1021,116 @@ internal sealed class LinuxIcmpTransport : IIcmpTransport
     public static readonly LinuxIcmpTransport Instance = new();
     internal static readonly RawSocketSequenceGate RawSequenceGate = new();
 
+    public string? CheckAccess(AddressFamily family)
+    {
+        var icmp = family == AddressFamily.InterNetworkV6 ? ProtocolType.IcmpV6 : ProtocolType.Icmp;
+        using var socket = OpenSocket(family, icmp, out _, out var openError);
+        return socket is null ? openError : null;
+    }
+
+    public async Task<IcmpProbeReply> SendSampleAsync(IcmpProbeRequest request, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var family = request.Destination.AddressFamily;
+        var icmp = family == AddressFamily.InterNetworkV6 ? ProtocolType.IcmpV6 : ProtocolType.Icmp;
+
+        Socket? socket = null;
+        var isDgram = false;
+        try
+        {
+            socket = OpenSocket(family, icmp, out isDgram, out var openError);
+            if (socket is null)
+            {
+                return new IcmpProbeReply(
+                    IcmpEchoStatus.ProtocolForbidden,
+                    request.Destination.ToString(),
+                    0, 0, 0, false, false, true, openError);
+            }
+
+            socket.Blocking = false;
+            EnableErrorQueue(socket, family);
+            EgressBind.Apply(socket, request.InterfaceIndex, request.SourceAddress);
+            socket.Ttl = (short)Math.Clamp(request.Ttl, 1, 255);
+            EgressBind.ApplyDontFragment(socket, family, request.DontFragment);
+
+            var id = (ushort)((Environment.ProcessId ^ request.Sequence) & 0xFFFF);
+            var seq = (ushort)request.Sequence;
+            using var rawGuard = !isDgram
+                ? await RawSequenceGate.AcquireAsync(id, seq, token).ConfigureAwait(false)
+                : null;
+            var packet = IcmpTransportFactory.BuildEchoPacket(family, id, seq, request.Payload);
+            var started = Stopwatch.StartNew();
+
+            try
+            {
+                await socket.SendToAsync(packet, SocketFlags.None, new IPEndPoint(request.Destination, 0), token).ConfigureAwait(false);
+            }
+            catch (SocketException ex) when (ex.SocketErrorCode == SocketError.MessageSize)
+            {
+                var eq = TryReadErrorQueue(socket, family, started.Elapsed, out var eqErrReply) ? eqErrReply : null;
+                return MapMessageSizeError(isSend: true, eq, request.Destination.ToString(), started.Elapsed);
+            }
+
+            var receive = new byte[Math.Max(packet.Length + 128, 256)];
+            var anyEp = new IPEndPoint(family == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
+            using var timed = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timed.CancelAfter(Math.Max(1, request.TimeoutMs));
+
+            while (true)
+            {
+                token.ThrowIfCancellationRequested();
+                if (TryReadErrorQueue(socket, family, started.Elapsed, out var errReply))
+                    return errReply;
+
+                SocketReceiveFromResult got;
+                try
+                {
+                    got = await socket.ReceiveFromAsync(receive, SocketFlags.None, anyEp, timed.Token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                {
+                    if (TryReadErrorQueue(socket, family, started.Elapsed, out errReply))
+                        return errReply;
+                    return new IcmpProbeReply(IcmpEchoStatus.TimedOut, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, false, false, "TimedOut");
+                }
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.MessageSize)
+                {
+                    var eq = TryReadErrorQueue(socket, family, started.Elapsed, out var eqErrReply) ? eqErrReply : null;
+                    return MapMessageSizeError(isSend: false, eq, request.Destination.ToString(), started.Elapsed);
+                }
+                catch (SocketException)
+                {
+                    if (TryReadErrorQueue(socket, family, started.Elapsed, out errReply))
+                        return errReply;
+                    if (timed.IsCancellationRequested)
+                        return new IcmpProbeReply(IcmpEchoStatus.TimedOut, request.Destination.ToString(), started.ElapsedMilliseconds, Math.Round(started.Elapsed.TotalMilliseconds, 2), 0, false, false, false, "TimedOut");
+                    continue;
+                }
+
+                var remote = (got.RemoteEndPoint as IPEndPoint)?.Address;
+                var parsed = ParseLinuxPacket(receive.AsSpan(0, got.ReceivedBytes), family, isDgram, id, seq, started.Elapsed, remote);
+                if (parsed is not null)
+                    return parsed;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (SocketException ex) when (IcmpEchoEngine.IsForbidden(ex))
+        {
+            return new IcmpProbeReply(IcmpEchoStatus.ProtocolForbidden, request.Destination.ToString(), 0, 0, 0, false, false, true, ex.Message);
+        }
+        catch (SocketException ex)
+        {
+            return new IcmpProbeReply(IcmpEchoStatus.Failed, request.Destination.ToString(), 0, 0, 0, false, false, false, ex.Message);
+        }
+        finally
+        {
+            socket?.Dispose();
+        }
+    }
+
     private const int IpRecverr = 11;
     private const int Ipv6Recverr = 25;
     private const int MsgErrQueue = 0x2000;
@@ -1440,6 +1586,20 @@ internal sealed class LinuxIcmpTransport : IIcmpTransport
 internal sealed class MacIcmpTransport : IIcmpTransport
 {
     public static readonly MacIcmpTransport Instance = new();
+
+    public string? CheckAccess(AddressFamily family)
+    {
+        var icmp = family == AddressFamily.InterNetworkV6 ? ProtocolType.IcmpV6 : ProtocolType.Icmp;
+        try
+        {
+            using var socket = new Socket(family, SocketType.Dgram, icmp);
+            return null;
+        }
+        catch (SocketException ex)
+        {
+            return $"macOS ICMP datagram socket refused ({ex.SocketErrorCode}). Enable privileged mode.";
+        }
+    }
 
     public async Task<IcmpProbeReply> SendAsync(IcmpProbeRequest request, CancellationToken token)
     {

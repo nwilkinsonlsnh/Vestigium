@@ -1168,15 +1168,15 @@ public sealed class PR16PathMtuTests : IDisposable
         var elevProj = File.ReadAllText(Path.Combine(repoRoot, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated", "Vestigium.Helpers.Network.Elevated.csproj"));
         var hostProj = File.ReadAllText(Path.Combine(repoRoot, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "Vestigium.Helpers.Network.Elevated.Host.csproj"));
 
-        Assert.Contains("<Version>2.5.0</Version>", netProj);
+        Assert.Contains("<Version>2.6.0</Version>", netProj);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", netProj);
         Assert.Contains("<PackageReleaseNotes>", netProj);
 
-        Assert.Contains("<Version>1.3.0</Version>", elevProj);
+        Assert.Contains("<Version>1.4.0</Version>", elevProj);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", elevProj);
         Assert.Contains("<PackageReleaseNotes>", elevProj);
 
-        Assert.Contains("<Version>1.3.0</Version>", hostProj);
+        Assert.Contains("<Version>1.4.0</Version>", hostProj);
     }
 
     [Fact]

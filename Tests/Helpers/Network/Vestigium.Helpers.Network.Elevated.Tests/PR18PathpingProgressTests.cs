@@ -50,10 +50,10 @@ public sealed class PR18PathpingProgressTests
         var host = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "Vestigium.Helpers.Network.Elevated.Host.csproj"));
         var manifest = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "app.manifest"));
 
-        Assert.Contains("<Version>2.5.0</Version>", net);
-        Assert.Contains("<Version>1.3.0</Version>", elev);
-        Assert.Contains("<Version>1.3.0</Version>", host);
-        Assert.Contains("version=\"1.3.0.0\"", manifest);
+        Assert.Contains("<Version>2.6.0</Version>", net);
+        Assert.Contains("<Version>1.4.0</Version>", elev);
+        Assert.Contains("<Version>1.4.0</Version>", host);
+        Assert.Contains("version=\"1.4.0.0\"", manifest);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", net);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", elev);
         Assert.Contains("<PackageReleaseNotes>", net);

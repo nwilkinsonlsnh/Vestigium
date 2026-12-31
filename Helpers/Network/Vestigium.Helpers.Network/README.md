@@ -6,8 +6,8 @@ Workstation inventory and protocol jobs for diagnostic hosts. Not a CLI. Not `pi
 
 | Field | Value |
 |---|---|
-| Package | `Vestigium.Helpers.Network` 2.5.0 |
-| Version rule | `2.5.0` (PR18) sends the samples of each path ping hop on the `SampleInterval` schedule without waiting for earlier replies, starts sampling each hop as soon as discovery finds it, reports finished hops through `NetworkProgress` as they finish (while keeping `OnHop` and `Hops` in hop order), and uses event-based non-blocking Windows ICMP (`IcmpSendEcho2Ex` / `Icmp6SendEcho2`). `2.4.0` (PR17) discovers and samples several path ping hops at the same time with `PathpingOptions.ParallelHops` (default 10), and forwards the whole path ping to the elevated helper when needed. `2.3.0` (PR16) adds the public egress interface lookup (`GetEgressAsync`), optional adapter MTU capping (`LimitToAdapterMtu`) and largest-size-first probing (`StartWithMaxPayload`) for `PathMtu`, and too-big refusal origin (`Local`/`Path`/`Unknown`), responder address, and detail across Windows, Linux, and macOS. |
+| Package | `Vestigium.Helpers.Network` 2.6.0 |
+| Version rule | `2.6.0` (PR19) returns ordered per-sample `PathpingHop.SampleDetails` (pass successful round-trip times to `Vestigium.Helpers.Analytics`), reports `DiscoveryElapsed`, `SamplingElapsed`, `TotalElapsed` (discovery and sampling overlap) and `PathpingHop.SampleSpan`, raises `MaxSamplesPerHop` to 1,000 with fractional-millisecond tick scheduling, computes link loss only between answering hops with `PathpingHopStatus` (`NoDirectReply`/`NoReply`/`Responding`) and `RateLimitSuspected`, requires `SampleInterval >= 1 ms` when `SamplesPerHop > 1` (at most 1,000 samples/s per hop, replacing the PR17 allowance of 0), defaults to 100 samples every 10 ms, and adds `NetworkHelper.IcmpEchoSeries` for paced, non-blocking pings to one target (up to 10,000 echoes, at most 1,000/s, leaving existing `IcmpEcho` unchanged). **Breaking change:** `PathpingHop.LinkLossPercent` is now `double?` (`null` when link loss cannot be computed). `2.5.0` (PR18) sends the samples of each path ping hop on the `SampleInterval` schedule without waiting for earlier replies, starts sampling each hop as soon as discovery finds it, reports finished hops through `NetworkProgress` as they finish (while keeping `OnHop` and `Hops` in hop order), and uses event-based non-blocking Windows ICMP (`IcmpSendEcho2Ex` / `Icmp6SendEcho2`). `2.4.0` (PR17) discovers and samples several path ping hops at the same time with `PathpingOptions.ParallelHops` (default 10), and forwards the whole path ping to the elevated helper when needed. `2.3.0` (PR16) adds the public egress interface lookup (`GetEgressAsync`), optional adapter MTU capping (`LimitToAdapterMtu`) and largest-size-first probing (`StartWithMaxPayload`) for `PathMtu`, and too-big refusal origin (`Local`/`Path`/`Unknown`), responder address, and detail across Windows, Linux, and macOS. |
 | TFM | `net10.0` (Windows, Linux, macOS) |
 | APPID | `Network` (`NetworkCatalog.AppId`) |
 | EVENTID | Reserved 14500–14999 (used through 14560) |
@@ -103,3 +103,17 @@ var csv = PortScanCsv.Write(scan);
 - `GetNeighbors` index 0 is not rewritten to 1. A name miss stays null.
 - Async print doors do not abort a P/Invoke already inside `iphlpapi`.
 - `Rows` is the grid door. `Write` is the paste door. Neither writes a file.
+
+## Paced Echo Series (2.6.0)
+
+```csharp
+var job = NetworkHelper.IcmpEchoSeries("8.8.8.8", new IcmpEchoSeriesOptions
+{
+    Count = 300,
+    Interval = TimeSpan.FromSeconds(5) / 300,
+    OnEcho = entry => Console.WriteLine($"#{entry.Sequence}: {entry.Status} {entry.RoundtripMs} ms")
+});
+var result = await job.RunAsync();
+```
+
+Sends up to 10,000 pings to one target at up to 1,000 pings per second (`Interval >= 1 ms` when `Count > 1`), using non-blocking transports on Windows, Linux, and macOS. Existing `IcmpEcho` and `Ping` calls keep their behavior.

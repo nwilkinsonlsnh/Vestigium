@@ -7,6 +7,11 @@ namespace Vestigium.Helpers.Network;
 
 internal static class PathpingEngine
 {
+    internal const string MinSampleIntervalMessage =
+        "SampleInterval must be at least 1 ms when SamplesPerHop is greater than 1 (at most 1,000 samples per second per hop).";
+
+    private static readonly TimeSpan MaxDelayChunk = TimeSpan.FromDays(1);
+
     public static NetworkJob<PathpingResult> Create(string target, PathpingOptions? options)
     {
         var host = HelperGuard.NotBlank(target, nameof(target)).Trim();
@@ -34,12 +39,89 @@ internal static class PathpingEngine
             throw new ArgumentOutOfRangeException(nameof(o.Timeout), "Timeout must be between 10 ms and 60 s.");
         if (o.SampleInterval < TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(o.SampleInterval), "SampleInterval cannot be negative.");
+        if (o.SamplesPerHop > 1 && o.SampleInterval < PathpingOptions.MinSampleInterval)
+            throw new ArgumentOutOfRangeException(nameof(o.SampleInterval), MinSampleIntervalMessage);
         if (o.BufferSize is < IcmpEchoOptions.MinBufferSize or > IcmpEchoOptions.MaxBufferSize)
             throw new ArgumentOutOfRangeException(nameof(o.BufferSize), "BufferSize must be between 1 and 65500.");
         if (o.TcpPort is < 1 or > 65535)
             throw new ArgumentOutOfRangeException(nameof(o.TcpPort), "TcpPort must be between 1 and 65535.");
         if (o.MaxDuration is { } d && d <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(o.MaxDuration), "MaxDuration must be greater than zero.");
+    }
+
+    private sealed class PathpingTimings
+    {
+        private readonly object _gate = new();
+        private TimeSpan? _discoveryStart;
+        private TimeSpan? _discoveryEnd;
+        private TimeSpan? _samplingStart;
+        private TimeSpan? _samplingEnd;
+
+        public void RecordDiscoveryStart(TimeSpan elapsed)
+        {
+            lock (_gate)
+            {
+                if (_discoveryStart is null || elapsed < _discoveryStart.Value)
+                    _discoveryStart = elapsed;
+            }
+        }
+
+        public void RecordDiscoveryEnd(TimeSpan elapsed)
+        {
+            lock (_gate)
+            {
+                if (_discoveryEnd is null || elapsed > _discoveryEnd.Value)
+                    _discoveryEnd = elapsed;
+            }
+        }
+
+        public void RecordSampleStart(TimeSpan elapsed)
+        {
+            lock (_gate)
+            {
+                if (_samplingStart is null || elapsed < _samplingStart.Value)
+                    _samplingStart = elapsed;
+                if (_samplingEnd is null || elapsed > _samplingEnd.Value)
+                    _samplingEnd = elapsed;
+            }
+        }
+
+        public void RecordSampleEnd(TimeSpan elapsed)
+        {
+            lock (_gate)
+            {
+                if (_samplingEnd is null || elapsed > _samplingEnd.Value)
+                    _samplingEnd = elapsed;
+            }
+        }
+
+        public TimeSpan DiscoveryElapsed
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    if (_discoveryStart is null || _discoveryEnd is null)
+                        return TimeSpan.Zero;
+                    var diff = _discoveryEnd.Value - _discoveryStart.Value;
+                    return diff < TimeSpan.Zero ? TimeSpan.Zero : diff;
+                }
+            }
+        }
+
+        public TimeSpan SamplingElapsed
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    if (_samplingStart is null || _samplingEnd is null)
+                        return TimeSpan.Zero;
+                    var diff = _samplingEnd.Value - _samplingStart.Value;
+                    return diff < TimeSpan.Zero ? TimeSpan.Zero : diff;
+                }
+            }
+        }
     }
 
     private abstract record CoordinatorEvent;
@@ -55,8 +137,10 @@ internal static class PathpingEngine
         CancellationToken token,
         IProgress<NetworkProgress>? progress)
     {
+        Guard(options);
         var parallelHops = options.ParallelHops;
         var started = Stopwatch.StartNew();
+        var timings = new PathpingTimings();
         using var boundedCts = options.MaxDuration is { } maxDur
             ? CancellationTokenSource.CreateLinkedTokenSource(token)
             : null;
@@ -78,7 +162,7 @@ internal static class PathpingEngine
         };
 
         var walkJob = IcmpTraceEngine.Create(target, ToTrace(options, parallelHops, handoff));
-        var walkTask = RunWalkAsync(walkJob, jobId, target, options, workCts.Token, token, events.Writer);
+        var walkTask = RunWalkAsync(walkJob, jobId, target, options, started, timings, workCts.Token, token, events.Writer);
 
         ProbeProtocol? settledProtocol = null;
         IPAddress? targetIp = null;
@@ -130,7 +214,7 @@ internal static class PathpingEngine
                 var hopCts = CancellationTokenSource.CreateLinkedTokenSource(workCts.Token);
                 var proto = settledProtocol!.Value;
                 var ip = targetIp;
-                var task = RunSampleTaskAsync(hop, ip, proto, options, started, hopCts.Token, token, events.Writer);
+                var task = RunSampleTaskAsync(hop, ip, proto, options, started, timings, hopCts.Token, token, events.Writer);
                 running[hop.Ttl] = (task, hopCts);
             }
         }
@@ -169,7 +253,7 @@ internal static class PathpingEngine
                         {
                             if (!completedSlots.ContainsKey(hd.Hop.Ttl))
                             {
-                                var silent = new PathpingHop(hd.Hop.Ttl, null, 0, 0, 0, 100.0, 0, null, null, null, hd.Hop.Name);
+                                var silent = new PathpingHop(hd.Hop.Ttl, null, 0, 0, 0, 100.0, null, null, null, null, hd.Hop.Name);
                                 completedSlots[hd.Hop.Ttl] = silent;
                                 options.OnHopCompleted?.Invoke(silent);
                                 FlushOrderedOnHop();
@@ -223,41 +307,49 @@ internal static class PathpingEngine
                         break;
 
                     case WalkFinishedEvent wf:
-                        walk = wf.Walk;
                         walkDone = true;
-                        if (handoff.Required)
-                            break;
+                        walk = wf.Walk;
 
-                        settledProtocol ??= SettledProtocol(walk);
-                        if (targetIp is null && walk.ResolvedAddress is not null && IPAddress.TryParse(walk.ResolvedAddress, out var parsed))
-                            targetIp = parsed;
+                        if (handoff.Required)
+                        {
+                            pendingQueue.Clear();
+                            break;
+                        }
+
+                        if (!settledProtocol.HasValue)
+                        {
+                            settledProtocol = SettledProtocol(walk);
+                            if (IPAddress.TryParse(walk.ResolvedAddress, out var parsedIp))
+                                targetIp = parsedIp;
+                        }
 
                         if (walk.Reached && walk.Hops.Count > 0)
                         {
-                            var maxWalkTtl = walk.Hops[^1].Ttl;
-                            if (maxWalkTtl < reachedTtl)
-                                reachedTtl = maxWalkTtl;
+                            var finalTtl = walk.Hops[^1].Ttl;
+                            if (finalTtl < reachedTtl)
+                            {
+                                reachedTtl = finalTtl;
+                                pendingQueue.RemoveAll(h => h.Ttl > reachedTtl);
+                                discoveredAnswering.RemoveWhere(ttl => ttl > reachedTtl);
+                                foreach (var ttl in running.Keys.Where(t => t > reachedTtl).ToList())
+                                {
+                                    try { running[ttl].Cts.Cancel(); } catch (ObjectDisposedException) { }
+                                }
+                                foreach (var ttl in completedSlots.Keys.Where(t => t > reachedTtl).ToList())
+                                    completedSlots.Remove(ttl);
+                            }
                         }
 
-                        progress?.Report(new NetworkProgress
-                        {
-                            JobId = jobId,
-                            Phase = "Walk",
-                            Sent = walk.HopCount,
-                            Received = walk.Hops.Count(h => h.Address is not null),
-                            LastStatus = settledProtocol.Value.ToString()
-                        });
-
-                        // Ensure any hop present in walk.Hops that has not been queued yet is accounted for.
                         foreach (var wh in walk.Hops)
                         {
                             if (wh.Ttl > reachedTtl)
                                 continue;
+
                             if (string.IsNullOrWhiteSpace(wh.Address))
                             {
-                                if (!completedSlots.ContainsKey(wh.Ttl) && CanStartSampling())
+                                if (!completedSlots.ContainsKey(wh.Ttl))
                                 {
-                                    var silent = new PathpingHop(wh.Ttl, null, 0, 0, 0, 100.0, 0, null, null, null, wh.Name);
+                                    var silent = new PathpingHop(wh.Ttl, null, 0, 0, 0, 100.0, null, null, null, null, wh.Name);
                                     completedSlots[wh.Ttl] = silent;
                                     options.OnHopCompleted?.Invoke(silent);
                                 }
@@ -313,6 +405,7 @@ internal static class PathpingEngine
         var cancelled = token.IsCancellationRequested;
         var withLinkLoss = ApplyLinkLoss(emittedHops);
         var status = DecideStatus(cancelled, walk, withLinkLoss);
+        var totalElapsed = started.Elapsed;
         IcmpEchoEngine.LogFinished(status, $"pathping job={jobId} target={target} hops={withLinkLoss.Count}");
 
         return new PathpingResult(
@@ -325,7 +418,10 @@ internal static class PathpingEngine
             walk,
             withLinkLoss)
         {
-            NeedsElevation = walk.NeedsElevation
+            NeedsElevation = walk.NeedsElevation,
+            DiscoveryElapsed = timings.DiscoveryElapsed,
+            SamplingElapsed = timings.SamplingElapsed,
+            TotalElapsed = totalElapsed
         };
     }
 
@@ -334,11 +430,14 @@ internal static class PathpingEngine
         string jobId,
         string target,
         PathpingOptions options,
+        Stopwatch started,
+        PathpingTimings timings,
         CancellationToken workToken,
         CancellationToken callerToken,
         ChannelWriter<CoordinatorEvent> writer)
     {
         IcmpTraceResult walk;
+        timings.RecordDiscoveryStart(started.Elapsed);
         try
         {
             walk = await walkJob.RunAsync(workToken).ConfigureAwait(false);
@@ -351,6 +450,10 @@ internal static class PathpingEngine
         {
             walk = new IcmpTraceResult(jobId + "-walk", target, null, NetworkJobStatus.Cancelled, false, options.Protocol ?? ProbeProtocol.Icmp, 0, []);
         }
+        finally
+        {
+            timings.RecordDiscoveryEnd(started.Elapsed);
+        }
 
         writer.TryWrite(new WalkFinishedEvent(walk));
         return walk;
@@ -362,13 +465,14 @@ internal static class PathpingEngine
         ProbeProtocol protocol,
         PathpingOptions options,
         Stopwatch started,
+        PathpingTimings timings,
         CancellationToken runToken,
         CancellationToken callerToken,
         ChannelWriter<CoordinatorEvent> writer)
     {
         try
         {
-            var sampled = await SampleHopAsync(hop, targetIp, protocol, options, started, runToken, callerToken).ConfigureAwait(false);
+            var sampled = await SampleHopAsync(hop, targetIp, protocol, options, started, timings, runToken, callerToken).ConfigureAwait(false);
             writer.TryWrite(new SampleFinishedEvent(hop.Ttl, sampled, null));
         }
         catch (Exception ex)
@@ -396,7 +500,8 @@ internal static class PathpingEngine
                 var timedOutWalk = new IcmpTraceResult(jobId + "-walk", target, null, NetworkJobStatus.TimedOut, false, ProbeProtocol.Icmp, 0, []);
                 return new PathpingResult(jobId, target, null, NetworkJobStatus.TimedOut, false, ProbeProtocol.Icmp, timedOutWalk, [])
                 {
-                    NeedsElevation = true
+                    NeedsElevation = true,
+                    TotalElapsed = started.Elapsed
                 };
             }
 
@@ -420,7 +525,8 @@ internal static class PathpingEngine
             options.Family,
             maxDurationMs)
         {
-            ParallelHops = parallelHops
+            ParallelHops = parallelHops,
+            SampleIntervalTicks = options.SampleInterval.Ticks
         };
 
         var receivedByTtl = new Dictionary<int, PathpingHop>();
@@ -512,7 +618,8 @@ internal static class PathpingEngine
             var walk = new IcmpTraceResult(jobId + "-walk", target, null, status, false, ProbeProtocol.Icmp, 0, []);
             return new PathpingResult(jobId, target, null, status, false, ProbeProtocol.Icmp, walk, withLinkLoss)
             {
-                NeedsElevation = true
+                NeedsElevation = true,
+                TotalElapsed = started.Elapsed
             };
         }
     }
@@ -523,11 +630,12 @@ internal static class PathpingEngine
         ProbeProtocol protocol,
         PathpingOptions options,
         Stopwatch started,
+        PathpingTimings timings,
         CancellationToken runToken,
         CancellationToken callerToken)
     {
         if (string.IsNullOrWhiteSpace(hop.Address))
-            return new PathpingHop(hop.Ttl, null, 0, 0, 0, 100.0, 0, null, null, null, hop.Name);
+            return new PathpingHop(hop.Ttl, null, 0, 0, 0, 100.0, null, null, null, null, hop.Name);
 
         var timeoutMs = (int)options.Timeout.TotalMilliseconds;
         var payload = new byte[options.BufferSize];
@@ -535,13 +643,13 @@ internal static class PathpingEngine
         var hopIp = protocol == ProbeProtocol.Icmp ? IPAddress.Parse(hop.Address) : null;
         var hopClock = Stopwatch.StartNew();
         var interval = options.SampleInterval;
-        var sampleTasks = new List<Task<(bool Sent, long? Rtt)>>(options.SamplesPerHop);
+        var sampleTasks = new List<Task<(bool Sent, long? IntRtt, PathpingSample? Sample)>>(options.SamplesPerHop);
 
         for (var i = 1; i <= options.SamplesPerHop; i++)
         {
             if (i > 1 && interval > TimeSpan.Zero)
             {
-                var targetTime = TimeSpan.FromTicks(interval.Ticks * (i - 1));
+                var targetTicks = (Int128)interval.Ticks * (i - 1);
                 while (true)
                 {
                     if (callerToken.IsCancellationRequested || runToken.IsCancellationRequested)
@@ -549,13 +657,17 @@ internal static class PathpingEngine
                     if (options.MaxDuration is { } lim && started.Elapsed >= lim)
                         break;
 
-                    var remaining = targetTime - hopClock.Elapsed;
-                    if (remaining <= TimeSpan.Zero)
+                    var remainingTicks = targetTicks - hopClock.Elapsed.Ticks;
+                    if (remainingTicks <= 0)
                         break;
+
+                    var delay = remainingTicks > MaxDelayChunk.Ticks
+                        ? MaxDelayChunk
+                        : TimeSpan.FromTicks((long)remainingTicks);
 
                     try
                     {
-                        await Task.Delay(remaining, runToken).ConfigureAwait(false);
+                        await Task.Delay(delay, runToken).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
@@ -570,27 +682,35 @@ internal static class PathpingEngine
                 break;
 
             var sampleIndex = i;
+            var sentOffset = started.Elapsed;
+            timings.RecordSampleStart(sentOffset);
+            var sentOffsetMs = Math.Round(sentOffset.TotalMilliseconds, 3);
+
             if (protocol == ProbeProtocol.Icmp)
             {
-                sampleTasks.Add(SendIcmpSampleAsync(hopIp!, payload, timeoutMs, hop.Ttl, sampleIndex, options, runToken));
+                sampleTasks.Add(SendIcmpSampleAsync(hopIp!, payload, timeoutMs, hop.Ttl, sampleIndex, sentOffsetMs, options, started, timings, runToken));
             }
             else if (targetIp is not null)
             {
-                sampleTasks.Add(SendFallbackSampleAsync(targetIp, protocol, timeoutMs, hop, sampleIndex, options, runToken));
+                sampleTasks.Add(SendFallbackSampleAsync(targetIp, protocol, timeoutMs, hop, sampleIndex, sentOffsetMs, options, started, timings, runToken));
             }
         }
 
         var sent = 0;
         var rtts = new List<long>(sampleTasks.Count);
+        var sampleDetails = new List<PathpingSample>(sampleTasks.Count);
         if (sampleTasks.Count > 0)
         {
             var outcomes = await Task.WhenAll(sampleTasks).ConfigureAwait(false);
             foreach (var outcome in outcomes)
             {
-                if (outcome.Sent)
-                    sent++;
-                if (outcome.Rtt.HasValue)
-                    rtts.Add(outcome.Rtt.Value);
+                if (!outcome.Sent)
+                    continue;
+                sent++;
+                if (outcome.IntRtt.HasValue)
+                    rtts.Add(outcome.IntRtt.Value);
+                if (outcome.Sample is not null)
+                    sampleDetails.Add(outcome.Sample);
             }
         }
 
@@ -608,55 +728,94 @@ internal static class PathpingEngine
             received,
             lost,
             hopLoss,
-            0,
+            null,
             min,
             max,
             avg,
-            hop.Name);
+            hop.Name)
+        {
+            SampleDetails = sampleDetails
+        };
     }
 
-    private static async Task<(bool Sent, long? Rtt)> SendIcmpSampleAsync(
+    internal static PathpingSampleStatus MapSampleStatus(IcmpEchoStatus status, bool acceptTtlExpired) => status switch
+    {
+        IcmpEchoStatus.Success => PathpingSampleStatus.Success,
+        IcmpEchoStatus.TtlExpired when acceptTtlExpired => PathpingSampleStatus.Success,
+        IcmpEchoStatus.TimedOut => PathpingSampleStatus.TimedOut,
+        IcmpEchoStatus.DestinationUnreachable => PathpingSampleStatus.DestinationUnreachable,
+        IcmpEchoStatus.ProtocolForbidden => PathpingSampleStatus.ProtocolForbidden,
+        _ => PathpingSampleStatus.Failed
+    };
+
+    private static async Task<(bool Sent, long? IntRtt, PathpingSample? Sample)> SendIcmpSampleAsync(
         IPAddress hopIp,
         byte[] payload,
         int timeoutMs,
         int ttl,
         int sampleIndex,
+        double sentOffsetMs,
         PathpingOptions options,
+        Stopwatch started,
+        PathpingTimings timings,
         CancellationToken runToken)
     {
+        var sequence = (ttl * 1000) + sampleIndex;
         try
         {
             var reply = await IcmpTransportFactory.Current.SendSampleAsync(
-                new IcmpProbeRequest(hopIp, payload, timeoutMs, 128, false, options.InterfaceIndex, options.SourceAddress, (ttl * 1000) + sampleIndex),
+                new IcmpProbeRequest(hopIp, payload, timeoutMs, 128, false, options.InterfaceIndex, options.SourceAddress, sequence),
                 runToken).ConfigureAwait(false);
-            return (true, reply.Status == IcmpEchoStatus.Success ? reply.RoundtripTimeMs : null);
+            var sampleStatus = MapSampleStatus(reply.Status, acceptTtlExpired: false);
+            var isHit = sampleStatus == PathpingSampleStatus.Success;
+            double? rttDouble = isHit ? Math.Round(reply.RoundtripMs, 2) : null;
+            long? rttLong = isHit ? reply.RoundtripTimeMs : null;
+            var sample = new PathpingSample(sequence, sentOffsetMs, rttDouble, sampleStatus);
+            return (true, rttLong, sample);
         }
         catch (OperationCanceledException)
         {
-            return (false, null);
+            return (false, null, null);
+        }
+        finally
+        {
+            timings.RecordSampleEnd(started.Elapsed);
         }
     }
 
-    private static async Task<(bool Sent, long? Rtt)> SendFallbackSampleAsync(
+    private static async Task<(bool Sent, long? IntRtt, PathpingSample? Sample)> SendFallbackSampleAsync(
         IPAddress targetIp,
         ProbeProtocol protocol,
         int timeoutMs,
         IcmpTraceHop hop,
         int i,
+        double sentOffsetMs,
         PathpingOptions options,
+        Stopwatch started,
+        PathpingTimings timings,
         CancellationToken runToken)
     {
+        var sequence = (hop.Ttl * 1000) + i;
         try
         {
             // R-34: UDP and TCP samples are sent to the target with the hop's TTL.
             var probe = protocol == ProbeProtocol.Udp
                 ? await IcmpTraceEngine.UdpProbeCoreAsync(targetIp, timeoutMs, hop.Ttl, i, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false)
                 : await IcmpTraceEngine.TcpProbeCoreAsync(targetIp, options.TcpPort, timeoutMs, hop.Ttl, i, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false);
-            return (true, SampleHit(probe) ? probe.RoundtripTimeMs : null);
+            var isHit = SampleHit(probe);
+            var sampleStatus = MapSampleStatus(probe.Status, acceptTtlExpired: true);
+            double? rttDouble = isHit ? Math.Round(probe.RoundtripMs > 0 ? probe.RoundtripMs : probe.RoundtripTimeMs, 2) : null;
+            long? rttLong = isHit ? probe.RoundtripTimeMs : null;
+            var sample = new PathpingSample(sequence, sentOffsetMs, rttDouble, sampleStatus);
+            return (true, rttLong, sample);
         }
         catch (OperationCanceledException)
         {
-            return (false, null);
+            return (false, null, null);
+        }
+        finally
+        {
+            timings.RecordSampleEnd(started.Elapsed);
         }
     }
 
@@ -668,21 +827,57 @@ internal static class PathpingEngine
 
     internal static IReadOnlyList<PathpingHop> ApplyLinkLoss(IReadOnlyList<PathpingHop> hops)
     {
-        var rows = new PathpingHop[hops.Count];
-        for (var i = 0; i < hops.Count; i++)
+        var count = hops.Count;
+        var nextAnswering = new PathpingHop?[count];
+        PathpingHop? latest = null;
+        for (var i = count - 1; i >= 0; i--)
         {
-            var hop = hops[i];
-            var link = 0d;
-            if (i + 1 < hops.Count)
-                link = LinkLossPercent(hop.HopLossPercent, hops[i + 1].HopLossPercent);
-            rows[i] = hop with { LinkLossPercent = link };
+            nextAnswering[i] = latest;
+            if (hops[i].Received > 0)
+                latest = hops[i];
         }
 
-        return rows;
+        var output = new List<PathpingHop>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var cur = hops[i];
+            var next = nextAnswering[i];
+            if (cur.Received == 0)
+            {
+                var status = next is not null ? PathpingHopStatus.NoDirectReply : PathpingHopStatus.NoReply;
+                output.Add(cur with
+                {
+                    LinkLossPercent = null,
+                    Status = status,
+                    RateLimitSuspected = false
+                });
+            }
+            else if (next is null)
+            {
+                output.Add(cur with
+                {
+                    LinkLossPercent = null,
+                    Status = PathpingHopStatus.Responding,
+                    RateLimitSuspected = false
+                });
+            }
+            else
+            {
+                var linkLoss = LinkLossPercent(cur.HopLossPercent, next.HopLossPercent);
+                var rateLimit = cur.HopLossPercent > 0 && cur.HopLossPercent < 100 && next.HopLossPercent < cur.HopLossPercent;
+                output.Add(cur with
+                {
+                    LinkLossPercent = linkLoss,
+                    Status = PathpingHopStatus.Responding,
+                    RateLimitSuspected = rateLimit
+                });
+            }
+        }
+        return output;
     }
 
     internal static double LinkLossPercent(double thisHopLossPercent, double nextHopLossPercent)
-        => Math.Max(0, nextHopLossPercent - thisHopLossPercent);
+        => Math.Round(Math.Max(0, nextHopLossPercent - thisHopLossPercent), 2);
 
     private static IcmpTraceOptions ToTrace(PathpingOptions o, int parallelHops, PathpingElevationHandoff handoff)
         => new()
