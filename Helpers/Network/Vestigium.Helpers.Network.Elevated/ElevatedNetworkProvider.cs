@@ -417,6 +417,7 @@ public sealed class ElevatedNetworkProvider : INetworkElevationProvider, IAsyncD
             {
                 "IcmpTraceHop" => payload.Deserialize<IcmpTraceHop>(ElevationProtocol.JsonOptions),
                 "PathpingHop" => payload.Deserialize<PathpingHop>(ElevationProtocol.JsonOptions),
+                "IcmpEchoSeriesProgress" => payload.Deserialize<IcmpEchoSeriesProgress>(ElevationProtocol.JsonOptions),
                 _ => null
             };
             if (item is not null)

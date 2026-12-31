@@ -7,6 +7,7 @@ using System.Security.Principal;
 
 namespace Vestigium.Helpers.Network.Elevated.Tests;
 
+[Collection("Elevated.SharedState")]
 public sealed class PR01PlatformAndSessionTests
 {
     [Fact]
@@ -410,8 +411,8 @@ public sealed class PR01PlatformAndSessionTests
 
             Assert.True(proc.ExitCode == 0, $"dotnet pack failed ({proc.ExitCode}):\n{stdout}\n{stderr}");
 
-            var nupkgPath = Path.Combine(outDir, "Vestigium.Helpers.Network.Elevated.1.3.0.nupkg");
-            Assert.True(File.Exists(nupkgPath), "Expected 1.3.0 nupkg.");
+            var nupkgPath = Path.Combine(outDir, "Vestigium.Helpers.Network.Elevated.1.4.0.nupkg");
+            Assert.True(File.Exists(nupkgPath), "Expected 1.4.0 nupkg.");
 
             using var zip = ZipFile.OpenRead(nupkgPath);
             var entries = zip.Entries.Select(e => e.FullName.Replace('\\', '/')).ToList();
@@ -439,9 +440,9 @@ public sealed class PR01PlatformAndSessionTests
             Assert.NotNull(nuspecEntry);
             using var reader = new StreamReader(nuspecEntry.Open());
             var nuspec = await reader.ReadToEndAsync();
-            Assert.Contains("<version>1.3.0</version>", nuspec);
+            Assert.Contains("<version>1.4.0</version>", nuspec);
             Assert.Contains(@"<license type=""expression"">MIT</license>", nuspec);
-            Assert.Contains(@"id=""Vestigium.Helpers.Network"" version=""2.5.0""", nuspec);
+            Assert.Contains(@"id=""Vestigium.Helpers.Network"" version=""2.6.0""", nuspec);
         }
         finally
         {

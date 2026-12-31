@@ -215,7 +215,7 @@ public sealed class PR15TraceMtuPathpingTests
             MaxHops = 2,
             ProbesPerHop = 30,
             SamplesPerHop = 3,
-            SampleInterval = TimeSpan.Zero,
+            SampleInterval = TimeSpan.FromMilliseconds(1),
             Protocol = ProbeProtocol.Icmp,
             ResolveNames = false,
             MaxDuration = TimeSpan.FromSeconds(10),

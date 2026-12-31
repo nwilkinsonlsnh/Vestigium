@@ -17,7 +17,8 @@ internal static class RequestValidator
         NetworkOperation.RenewDhcp,
         NetworkOperation.FlushDnsCache,
         NetworkOperation.GetDnsCache,
-        NetworkOperation.RegisterDns
+        NetworkOperation.RegisterDns,
+        NetworkOperation.IcmpEchoSeries
     };
 
     public static readonly IReadOnlySet<NetworkOperation> SocketOnlyOperations = new HashSet<NetworkOperation>
@@ -26,7 +27,8 @@ internal static class RequestValidator
         NetworkOperation.Trace,
         NetworkOperation.PathMtu,
         NetworkOperation.Pathping,
-        NetworkOperation.ProbeNeighbor
+        NetworkOperation.ProbeNeighbor,
+        NetworkOperation.IcmpEchoSeries
     };
 
     public static bool TryParseOperation(string? name, out NetworkOperation operation)
@@ -150,6 +152,12 @@ internal static class RequestValidator
             return $"TimeoutMs must be between {IcmpEchoOptions.MinTimeoutMs} and {IcmpEchoOptions.MaxTimeoutMs}.";
         if (req.SampleIntervalMs < 0 || req.SampleIntervalMs > 60_000)
             return "SampleIntervalMs must be between 0 and 60000.";
+        const long maxIntervalTicks = 60_000L * TimeSpan.TicksPerMillisecond;
+        if (req.SampleIntervalTicks is { } ticks && (ticks < 0 || ticks > maxIntervalTicks))
+            return "SampleIntervalTicks must be between 0 and 600000000.";
+        var effectiveIntervalTicks = req.SampleIntervalTicks ?? (req.SampleIntervalMs * TimeSpan.TicksPerMillisecond);
+        if (req.SamplesPerHop > 1 && effectiveIntervalTicks < PathpingOptions.MinSampleInterval.Ticks)
+            throw new ArgumentOutOfRangeException(nameof(PathpingOptions.SampleInterval), PathpingEngine.MinSampleIntervalMessage);
         if (req.ParallelHops is { } parallel && (parallel < PathpingOptions.MinParallelHops || parallel > PathpingOptions.MaxParallelHops))
             return $"ParallelHops must be between {PathpingOptions.MinParallelHops} and {PathpingOptions.MaxParallelHops}.";
         if (req.BufferSize < IcmpEchoOptions.MinBufferSize || req.BufferSize > IcmpEchoOptions.MaxBufferSize)
@@ -157,6 +165,33 @@ internal static class RequestValidator
         if (req.TcpPort < 1 || req.TcpPort > 65535) return "TcpPort must be between 1 and 65535.";
         if (req.MaxDurationMs is { } maxDur && (maxDur < 100 || maxDur > (int)IcmpEchoOptions.MaxJobDuration.TotalMilliseconds))
             return "MaxDurationMs is out of range.";
+        return null;
+    }
+
+    public static string? ValidateIcmpEchoSeries(IcmpEchoSeriesElevationRequest req)
+    {
+        if (ValidateTarget(req.Target) is { } targetErr) return targetErr;
+        if (ValidateSourceAddress(req.SourceAddress) is { } srcErr) return srcErr;
+        if (!Enum.IsDefined(req.Family)) return "Invalid address family.";
+        if (req.InterfaceIndex < 0) return "InterfaceIndex must be non-negative.";
+        if (req.Count < 1 || req.Count > IcmpEchoSeriesOptions.MaxCount)
+            return $"Count must be between 1 and {IcmpEchoSeriesOptions.MaxCount}.";
+        var minTimeoutTicks = IcmpEchoOptions.MinTimeoutMs * TimeSpan.TicksPerMillisecond;
+        var maxTimeoutTicks = IcmpEchoOptions.MaxTimeoutMs * TimeSpan.TicksPerMillisecond;
+        if (req.TimeoutTicks < minTimeoutTicks || req.TimeoutTicks > maxTimeoutTicks)
+            return "Timeout must be between 10 ms and 60 s.";
+        if (req.IntervalTicks < 0)
+            return "Interval cannot be negative.";
+        if (req.Count > 1 && req.IntervalTicks < IcmpEchoSeriesOptions.MinInterval.Ticks)
+            return IcmpEchoSeriesEngine.MinIntervalMessage;
+        if ((Int128)req.IntervalTicks * (req.Count - 1) > IcmpEchoOptions.MaxJobDuration.Ticks)
+            return "The scheduled series span cannot exceed 24 hours.";
+        if (req.BufferSize < IcmpEchoOptions.MinBufferSize || req.BufferSize > IcmpEchoOptions.MaxBufferSize)
+            return $"BufferSize must be between {IcmpEchoOptions.MinBufferSize} and {IcmpEchoOptions.MaxBufferSize}.";
+        if (req.Ttl < 1 || req.Ttl > 255)
+            return "Ttl must be between 1 and 255.";
+        if (req.MaxDurationTicks is { } maxDur && (maxDur < 100 * TimeSpan.TicksPerMillisecond || maxDur > IcmpEchoOptions.MaxJobDuration.Ticks))
+            return "MaxDurationTicks is out of range.";
         return null;
     }
 

@@ -109,8 +109,16 @@ internal sealed class OperationDispatcher(bool capabilitiesOnly = false)
             case NetworkOperation.Pathping:
             {
                 var req = ElevationFrame.DeserializePayload<PathpingElevationRequest>(payload);
-                if (RequestValidator.ValidatePathping(req) is { } err)
-                    throw new ElevationException("InvalidInput", err);
+                try
+                {
+                    if (RequestValidator.ValidatePathping(req) is { } err)
+                        throw new ElevationException("InvalidInput", err);
+                }
+                catch (ArgumentOutOfRangeException ex)
+                {
+                    var clean = ex.Message.Split(" (Parameter ", 2)[0];
+                    throw new ElevationException("InvalidInput", clean);
+                }
 
                 var progressQueue = new PathpingProgressQueue(sendProgress);
                 var opts = new PathpingOptions
@@ -119,7 +127,7 @@ internal sealed class OperationDispatcher(bool capabilitiesOnly = false)
                     ProbesPerHop = req.ProbesPerHop,
                     SamplesPerHop = req.SamplesPerHop,
                     Timeout = TimeSpan.FromMilliseconds(req.TimeoutMs),
-                    SampleInterval = TimeSpan.FromMilliseconds(req.SampleIntervalMs),
+                    SampleInterval = req.SampleIntervalTicks is { } ticks ? TimeSpan.FromTicks(ticks) : TimeSpan.FromMilliseconds(req.SampleIntervalMs),
                     BufferSize = req.BufferSize,
                     PreferUdp = req.PreferUdp,
                     Protocol = req.Protocol,
@@ -136,6 +144,39 @@ internal sealed class OperationDispatcher(bool capabilitiesOnly = false)
                 var job = NetworkHelper.Pathping(req.Target, opts);
                 using var reg = cancellationToken.Register(job.Cancel);
                 var result = await job.RunAsync(cancellationToken).ConfigureAwait(false);
+                await progressQueue.CompleteAsync().ConfigureAwait(false);
+                return ElevationFrame.SerializePayload(result);
+            }
+
+            case NetworkOperation.IcmpEchoSeries:
+            {
+                var req = ElevationFrame.DeserializePayload<IcmpEchoSeriesElevationRequest>(payload);
+                if (RequestValidator.ValidateIcmpEchoSeries(req) is { } err)
+                    throw new ElevationException("InvalidInput", err);
+
+                var progressQueue = new IcmpEchoSeriesProgressQueue(sendProgress);
+                var opts = new IcmpEchoSeriesOptions
+                {
+                    Count = req.Count,
+                    Interval = TimeSpan.FromTicks(req.IntervalTicks),
+                    Timeout = TimeSpan.FromTicks(req.TimeoutTicks),
+                    BufferSize = req.BufferSize,
+                    Ttl = req.Ttl,
+                    DontFragment = req.DontFragment,
+                    MaxDuration = req.MaxDurationTicks is { } md ? TimeSpan.FromTicks(md) : null,
+                    InterfaceIndex = req.InterfaceIndex,
+                    SourceAddress = req.SourceAddress,
+                    Family = req.Family,
+                    ResolveEach = req.ResolveEach,
+                    OnEcho = entry => progressQueue.Enqueue(entry)
+                };
+                var result = await IcmpEchoSeriesEngine.RunAsync(
+                    "elev-series-" + Guid.NewGuid().ToString("N")[..8],
+                    req.Target,
+                    opts,
+                    cancellationToken,
+                    progress: null,
+                    allowElevationForwarding: false).ConfigureAwait(false);
                 await progressQueue.CompleteAsync().ConfigureAwait(false);
                 return ElevationFrame.SerializePayload(result);
             }
@@ -258,6 +299,73 @@ internal sealed class PathpingProgressQueue
         catch
         {
             // A failed progress write does not replace the path ping result.
+        }
+    }
+}
+
+internal sealed class IcmpEchoSeriesProgressQueue
+{
+    private readonly Func<string, JsonElement, Task> _sendProgress;
+    private readonly object _gate = new();
+    private readonly List<IcmpEchoSeriesEntry> _pending = new();
+    private Task _drainTask = Task.CompletedTask;
+    private bool _draining;
+
+    public IcmpEchoSeriesProgressQueue(Func<string, JsonElement, Task> sendProgress) => _sendProgress = sendProgress;
+
+    public void Enqueue(IcmpEchoSeriesEntry entry)
+    {
+        lock (_gate)
+        {
+            _pending.Add(entry);
+            if (!_draining)
+            {
+                _draining = true;
+                _drainTask = DrainAsync();
+            }
+        }
+    }
+
+    public async Task CompleteAsync()
+    {
+        while (true)
+        {
+            Task task;
+            lock (_gate)
+            {
+                if (!_draining && _pending.Count == 0)
+                    return;
+                task = _drainTask;
+            }
+            await task.ConfigureAwait(false);
+        }
+    }
+
+    private async Task DrainAsync()
+    {
+        while (true)
+        {
+            List<IcmpEchoSeriesEntry> batch;
+            lock (_gate)
+            {
+                if (_pending.Count == 0)
+                {
+                    _draining = false;
+                    return;
+                }
+                batch = new List<IcmpEchoSeriesEntry>(_pending);
+                _pending.Clear();
+            }
+
+            try
+            {
+                var payload = ElevationFrame.SerializePayload(new IcmpEchoSeriesProgress(batch));
+                await _sendProgress("IcmpEchoSeriesProgress", payload).ConfigureAwait(false);
+            }
+            catch
+            {
+                // A failed progress write does not replace the series result.
+            }
         }
     }
 }

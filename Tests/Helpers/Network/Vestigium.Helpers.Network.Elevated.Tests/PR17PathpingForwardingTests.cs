@@ -68,8 +68,9 @@ public sealed class PR17PathpingForwardingTests
         foreach (var probes in new[] { 0, 31 })
             Assert.NotNull(RequestValidator.ValidatePathping(Request() with { ProbesPerHop = probes }));
 
-        foreach (var interval in new[] { 0, 1, 9, 10, 60000 })
+        foreach (var interval in new[] { 1, 9, 10, 60000 })
             Assert.Null(RequestValidator.ValidatePathping(Request() with { SampleIntervalMs = interval }));
+        Assert.Null(RequestValidator.ValidatePathping(Request() with { SamplesPerHop = 1, SampleIntervalMs = 0 }));
         foreach (var interval in new[] { -1, 60001 })
             Assert.NotNull(RequestValidator.ValidatePathping(Request() with { SampleIntervalMs = interval }));
 
@@ -136,10 +137,10 @@ public sealed class PR17PathpingForwardingTests
         var elev = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated", "Vestigium.Helpers.Network.Elevated.csproj"));
         var host = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "Vestigium.Helpers.Network.Elevated.Host.csproj"));
         var manifest = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "app.manifest"));
-        Assert.Contains("<Version>2.5.0</Version>", net);
-        Assert.Contains("<Version>1.3.0</Version>", elev);
-        Assert.Contains("<Version>1.3.0</Version>", host);
-        Assert.Contains("version=\"1.3.0.0\"", manifest);
+        Assert.Contains("<Version>2.6.0</Version>", net);
+        Assert.Contains("<Version>1.4.0</Version>", elev);
+        Assert.Contains("<Version>1.4.0</Version>", host);
+        Assert.Contains("version=\"1.4.0.0\"", manifest);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", net);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", elev);
         Assert.Contains("<PackageReleaseNotes>", net);

@@ -96,7 +96,7 @@ This library does not plot and will not grow a plot API.
 | `NetworkLinuxNetlink.cs` / `NetworkMacTables.cs` | Linux rtnetlink routes/neighbors and macOS sysctl/libproc connections, stats, routes, and neighbors |
 | `NetworkActionTypes.cs` / `NetworkHelper.Actions.cs` / `WindowsNetworkActions.cs` / `LinuxNetworkActions.cs` / `MacNetworkActions.cs` / `LinuxDBus.cs` / `MacSystemConfiguration.cs` | Cross-platform DHCP release/renew and DNS cache flush/list/register actions + D-Bus/Varlink/SystemConfiguration readers |
 | `NetworkElevation.cs` | `INetworkElevationProvider`, `NetworkOperation`, `NetworkElevation.Attach`, and typed elevation request records |
-| `Vestigium.Helpers.Network.csproj` | Version **2.5.0**, MIT license, `System.Management` (Windows WMI) and `Tmds.DBus.Protocol` (Linux D-Bus). No plot package. |
+| `Vestigium.Helpers.Network.csproj` | Version **2.6.0**, MIT license, `System.Management` (Windows WMI) and `Tmds.DBus.Protocol` (Linux D-Bus). No plot package. |
 
 ---
 
@@ -114,6 +114,7 @@ This library does not plot and will not grow a plot API.
 | PR15 | 3-OS diagnostics gaps, streaming trace, PMTU `Mtu`/limits, subnet paging/VLSM/PTR, DNS egress/concurrency, 3-OS connections/stats/routes/neighbors, full `ProbeTls` chain/cipher/name-match, async `ProbeNeighbor`, DHCP/DNS cache actions, `INetworkElevationProvider`, 3-OS CI. Package 2.2.0. |
 | PR16 | `GetEgressAsync`, optional `LimitToAdapterMtu` & `StartWithMaxPayload`, `PathMtuTooBigOrigin` (`Local`/`Path`/`Unknown`), responder address & detail, Windows 11009 heuristic, elevated forwarding & shared budget. Package 2.3.0. |
 | PR17 | `PathpingOptions.ParallelHops` (default 10) discovers and samples several hops at once, reports hops in order, computes link loss after sampling, and forwards the whole path ping when Linux refuses ICMP and the helper is enabled. Internal elevation test override. Package 2.4.0. |
+| PR19 | `PathpingSample` & `SampleDetails`, `PathpingHopStatus` (`NoDirectReply`), nullable `LinkLossPercent`, `RateLimitSuspected`, tick-based scheduling, `DiscoveryElapsed`/`SamplingElapsed`/`TotalElapsed`/`SampleSpan`, 1 ms minimum interval for >1 samples (replaces PR17 zero allowance), 100/10 ms defaults, `IcmpEchoSeriesEngine` & types with Windows event-based path, non-blocking Linux `SendSampleAsync`, macOS async receive, live queued `OnEcho`, and timings. Package 2.6.0. |
 | PR18 | Pipelined pathping sampling: sends each hop's samples on `SampleInterval` without awaiting earlier replies, starts sampling each hop as soon as discovery finds it via a single-reader coordinator (`Channel`), reports completion-order `NetworkProgress` while keeping `OnHop`/`Hops` in hop order, serializes colliding 16-bit `(id, seq)` pairs on Linux raw ICMP sockets, and uses event-based non-blocking Windows ICMP (`IcmpSendEcho2Ex` / `Icmp6SendEcho2` + `ThreadPool.RegisterWaitForSingleObject`) through `IIcmpTransport.SendSampleAsync`. Package 2.5.0. |
 
 ---
@@ -155,3 +156,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1c | 30 Dec 2026 | Nathaniel Wilkinson | Updated for PR16 (2.3.0): added `EgressLookup`, adapter MTU cap, largest-size-first search, and too-big refusal origin in `IcmpTransport` and `PathMtuEngine`. |
 | 1d | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR17 (2.4.0): parallel pathping, ordered hop reporting, whole path ping forwarding, and the internal elevation test override. |
 | 1e | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR18 (2.5.0): pipelined pathping sampling schedule, discovery hand-off coordinator, completion progress, raw-socket sequence gate, and event-based Windows ICMP. |
+| 1f | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR19 (2.6.0): pathping samples, nullable link loss, phase timings, 1 ms flood cap, defaults, and `IcmpEchoSeriesEngine`. |

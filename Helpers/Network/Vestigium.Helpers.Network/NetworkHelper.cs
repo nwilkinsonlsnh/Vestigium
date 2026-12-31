@@ -58,6 +58,9 @@ public static partial class NetworkHelper
     public static NetworkJob<IcmpEchoResult> Ping(string target, IcmpEchoOptions? options = null)
         => IcmpEcho(target, options);
 
+    public static NetworkJob<IcmpEchoSeriesResult> IcmpEchoSeries(string target, IcmpEchoSeriesOptions? options = null)
+        => IcmpEchoSeriesEngine.Create(target, options);
+
     public static NetworkJob<IcmpTraceResult> IcmpTrace(string target, IcmpTraceOptions? options = null)
     {
         var o = options ?? new IcmpTraceOptions();

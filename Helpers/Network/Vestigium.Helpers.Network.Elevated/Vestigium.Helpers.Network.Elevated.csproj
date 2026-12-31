@@ -4,10 +4,10 @@
     <RootNamespace>Vestigium.Helpers.Network.Elevated</RootNamespace>
     <AssemblyName>Vestigium.Helpers.Network.Elevated</AssemblyName>
     <Description>Cross-platform elevated network helper for Vestigium.Helpers.Network. Runs allow-listed privileged network operations in a short-lived elevated helper process over a peer-verified local channel.</Description>
-    <Version>1.3.0</Version>
+    <Version>1.4.0</Version>
     <PackageId>Vestigium.Helpers.Network.Elevated</PackageId>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReleaseNotes>PR18 (1.3.0): Runs the pipelined path ping of Vestigium.Helpers.Network 2.5.0 and sends each sampled hop when that hop finishes.</PackageReleaseNotes>
+    <PackageReleaseNotes>PR19 (1.4.0): Runs the path ping of Vestigium.Helpers.Network 2.6.0, accepts up to 1,000 samples per hop, keeps fractional-millisecond sample intervals, returns every sample, the new hop statuses and the phase timings, and rejects a sample interval below 1 ms when sending multiple samples. It also runs the new paced echo series and returns its live results and timings.</PackageReleaseNotes>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;elevated;uac;sudo;icmp;trace;dhcp;dns;vestigium</PackageTags>

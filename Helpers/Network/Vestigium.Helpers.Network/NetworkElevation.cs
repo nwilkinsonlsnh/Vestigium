@@ -14,7 +14,8 @@ public enum NetworkOperation
     RenewDhcp,
     FlushDnsCache,
     GetDnsCache,
-    RegisterDns
+    RegisterDns,
+    IcmpEchoSeries
 }
 
 public interface INetworkElevationProvider
@@ -96,7 +97,27 @@ public sealed record PathpingElevationRequest(
 {
     /// <summary>Number of hops discovered and sampled at the same time. <c>null</c> means the default, 10.</summary>
     public int? ParallelHops { get; init; }
+
+    /// <summary>Exact sample interval in <see cref="TimeSpan"/> ticks. When present, helper 1.4.0 uses this instead of <c>SampleIntervalMs</c>.</summary>
+    public long? SampleIntervalTicks { get; init; }
 }
+
+public sealed record IcmpEchoSeriesElevationRequest(
+    string Target,
+    int Count,
+    long IntervalTicks,
+    long TimeoutTicks,
+    int BufferSize,
+    int Ttl,
+    bool DontFragment,
+    long? MaxDurationTicks,
+    int InterfaceIndex,
+    string? SourceAddress,
+    RouteFamily Family,
+    bool ResolveEach);
+
+public sealed record IcmpEchoSeriesProgress(
+    IReadOnlyList<IcmpEchoSeriesEntry> Echos);
 
 public sealed record GetConnectionsElevationRequest(
     TransportProtocol? Protocol,

@@ -18,7 +18,7 @@ public sealed class PR01ProtocolAndValidationTests
 
         Assert.Contains("<TargetFramework>net10.0</TargetFramework>", elevCsproj);
         Assert.Contains("<IsPackable>true</IsPackable>", elevCsproj);
-        Assert.Contains("<Version>1.3.0</Version>", elevCsproj);
+        Assert.Contains("<Version>1.4.0</Version>", elevCsproj);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", elevCsproj);
         Assert.Contains("<DebugType>embedded</DebugType>", elevCsproj);
         Assert.Contains("Vestigium.Helpers.Network.csproj", elevCsproj);
@@ -45,7 +45,7 @@ public sealed class PR01ProtocolAndValidationTests
     public async Task PR01_U02_Allow_list_accepts_all_11_operations_and_refuses_unknown()
     {
         var allOps = Enum.GetValues<NetworkOperation>();
-        Assert.Equal(11, allOps.Length);
+        Assert.Equal(12, allOps.Length);
 
         foreach (var op in allOps)
         {
@@ -129,7 +129,7 @@ public sealed class PR01ProtocolAndValidationTests
         Assert.Null(RequestValidator.ValidatePathMtu(new PathMtuElevationRequest("127.0.0.1", 1000, 64, 1472, true, 0, null, RouteFamily.All, 5000, 32)));
 
         // Pathping limits
-        Assert.NotNull(RequestValidator.ValidatePathping(new PathpingElevationRequest("127.0.0.1", 30, 3, 999, 1000, 200, 32, false, null, false, 80, 0, null, RouteFamily.All, null)));
+        Assert.NotNull(RequestValidator.ValidatePathping(new PathpingElevationRequest("127.0.0.1", 30, 3, 1001, 1000, 200, 32, false, null, false, 80, 0, null, RouteFamily.All, null)));
         Assert.Null(RequestValidator.ValidatePathping(new PathpingElevationRequest("127.0.0.1", 30, 3, 10, 1000, 200, 32, false, null, false, 80, 0, null, RouteFamily.All, null)));
 
         // GetConnections limits
