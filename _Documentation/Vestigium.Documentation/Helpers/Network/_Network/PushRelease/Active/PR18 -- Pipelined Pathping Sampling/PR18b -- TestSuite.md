@@ -22,6 +22,7 @@ Verification of the PR18 changes. The cases map to section 3 of `PR18 -- Require
 - The tests join the `CrossPlatform.SharedNetworkState` collection.
 - `Tests/Helpers/Network/Vestigium.Helpers.Network.Elevated.Tests` gets `PR18PathpingProgressTests.cs` for helper progress order and versions.
 - Timing checks use the fake transport. They allow scheduling delay and do not use real network timing. Unprivileged ICMP is refused on some machines, so timing cases do not depend on it.
+- `Tests/Helpers/Network/Vestigium.Helpers.Network.Tests` gets `PR18WindowsAsyncPathpingTests.cs` for U-17 and U-18, because those tests use the Windows ICMP transport. U-18 replaces only the native start call, and uses the same event registration and completion code as production. Do not raise the thread pool's minimum thread count for this test.
 - New test names start with `PR18_` and the case number.
 
 ---
@@ -46,6 +47,8 @@ Verification of the PR18 changes. The cases map to section 3 of `PR18 -- Require
 | U-14 | R-20 | Elevated run with `MaxDuration`, and with less than 100 ms remaining. | Remaining time is forwarded, rounded down. Less than 100 ms sends no request and returns `TimedOut`. | Linux |
 | U-15 | R-23, R-25 | Project files and a local pack. | Network 2.5.0, Elevated 1.3.0, host 1.3.0, MIT, release notes, Elevated depends on 2.5.0. | All |
 | U-16 | R-22 | Existing PR15, PR16 and PR17 path ping tests. | They pass, with version assertions updated. | All |
+| U-17 | R-29 | Windows: run the asynchronous Windows path against loopback `127.0.0.1` and `::1`, then cancel a sample while it is waiting. | IPv4 and IPv6 replies are parsed as success. Cancellation returns promptly. Resources are released once, after the native completion. An immediate native failure is mapped as before. | Windows |
+| U-18 | R-11, R-22, R-29 | Windows: 10 hops × 10 samples, with the default `SampleInterval` of 200 ms, `Timeout` of 4 s and `ParallelHops` of 10. Use the Windows asynchronous path through its internal test seam. Hops 1, 4 and 7 never answer their samples; the other hops answer within a few milliseconds. | All 100 samples are sent, unique, and counted once. The run finishes within about 6 s after the last hop is discovered: at least 5.8 s and less than 7 s. The silent hops show 100% loss. No sample starts a blocking `Task.Run` call. | Windows |
 
 ---
 
@@ -63,6 +66,7 @@ Verification of the PR18 changes. The cases map to section 3 of `PR18 -- Require
 | T-02 | R-12 | Watch the status while the run is sampling. | The sampled-hop count increases when any hop finishes, including a later hop that finishes before an earlier one. | Pending. |
 | T-03 | R-15 | Stop a run during sampling. | The run stops promptly and shows the hops sampled so far, in order. | Pending. |
 | T-04 | R-27 | The user publishes the packages with vNugetPub. | 2.5.0 and 1.3.0 are on NuGet. | Pending. |
+| T-05 | R-11, R-29 | On Windows, run a benchmark with default options to a target about 10 hops away where some hops do not answer samples sent directly to them. Record the time from the discovery of the last hop to the end of the run, and the thread-pool thread count during sampling. | Sampling adds about 6 s or less after the last hop is discovered. Thread-pool threads do not accumulate or stay blocked while samples wait. | Pending. |
 
 ---
 
@@ -78,3 +82,4 @@ Verification of the PR18 changes. The cases map to section 3 of `PR18 -- Require
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 31 Dec 2026 | Nathaniel Wilkinson | Initial draft of the PR18 test cases. |
+| 2 | 31 Dec 2026 | Nathaniel Wilkinson | Added event-based asynchronous Windows ICMP samples and the Windows test with 10 hops × 10 samples. |

@@ -29,6 +29,7 @@ The user ran vPathPing on Windows, built on `Vestigium.Helpers.Network` 2.4.0, a
 | Place | What 2.4.0 does | Cost | Fixed by |
 |---|---|---|---|
 | `PathpingEngine.SampleHopAsync` | Sends sample i + 1 only after sample i has answered or timed out, then waits `SampleInterval`. | About 42 s for one hop that never answers, with the defaults. | R-01 to R-06 |
+| `WindowsIcmpTransport.SendAsync` | Runs each synchronous `IcmpSendEcho2Ex` or `Icmp6SendEcho2` call on a thread-pool thread. | With pipelined samples, up to 100 thread-pool threads could wait at once. | R-29 |
 | `PathpingEngine.RunAsync` | Waits for the whole route discovery before any sampling starts. | Discovery time and sampling time add up. | R-07 to R-10 |
 | Sampling progress | `OnHop` and the sampling `NetworkProgress` are released in hop order. | A slow early hop hides later hops that have already finished. | R-11 to R-13 |
 | Elevated `Pathping` progress | The helper sends `PathpingHop` frames from `OnHop`, in hop order. | The caller cannot count finished hops until earlier hops finish. | R-14 |
@@ -50,6 +51,7 @@ A `Q-` number refers to a decision in section 4.
 | R-05 | Each ICMP sample keeps the logical sequence number `hop.Ttl * 1000 + i`. Samples of different hops, and samples of the same hop, stay distinguishable. See R-06 for the 16-bit limit of the packet. |
 | R-06 | The ICMP sequence number in a packet is 16 bits. `hop.Ttl * 1000 + i` is larger than 65535 from hop 66 on, and after the 16-bit conversion some values repeat: hop 1 sample 1 and hop 132 sample 73 both become 1001. Linux datagram sockets and the Windows ICMP call keep each probe's replies separate, because each probe has its own socket or handle. A Linux raw socket receives copies of ICMP replies and matches an echo reply by the 16-bit identifier and sequence. When two outstanding raw-socket samples would have the same 16-bit sequence and identifier, the later sample waits until the earlier one has finished, so one reply is not counted for two samples. Other raw-socket samples still overlap. |
 | R-07 | UDP and TCP samples are also pipelined within a hop where the transport allows it. Each UDP or TCP sample uses its own socket, so overlapping samples of one hop do not share replies. On Windows, UDP and TCP samples of intermediate hops still report that they need administrator rights, as in 2.4.0, and pipelining does not change that result. The Linux UDP fallback uses the same pipelined schedule. |
+| R-29 | On Windows, pipelined ICMP samples, for both IPv4 and IPv6, never wait for a reply on a thread-pool thread. With the defaults, up to 100 samples can be waiting at once, and the Windows thread pool adds threads slowly, so blocking those threads would make the run slow again. Each sample starts an event-based asynchronous call and returns at once. It never falls back to a blocking call while waiting. Cancellation and `MaxDuration` return to the caller promptly, and buffers that Windows is still using are released only after Windows finishes with them. Path ping route discovery on Windows uses the same asynchronous method, because discovery overlaps sampling. Other Windows ICMP operations keep their current behavior. |
 
 ### 3.2 Sampling While the Route Is Discovered
 
@@ -83,7 +85,7 @@ A `Q-` number refers to a decision in section 4.
 
 | Behavior | Windows | Linux | macOS |
 |---|---|---|---|
-| ICMP samples | Each probe calls `IcmpSendEcho2Ex` or `Icmp6SendEcho2` on its own handle, on a thread-pool thread. Concurrent probes do not share reply buffers. | Each probe has its own socket. Datagram sockets receive only their own replies. Raw sockets match by 16-bit identifier and sequence (R-06). | Each probe has its own datagram ICMP socket and matches identifier and sequence. |
+| ICMP samples | Each sample starts `IcmpSendEcho2Ex` or `Icmp6SendEcho2` with its own handle, reply buffer and event, and awaits the event without blocking a thread-pool thread (R-29). | Each probe has its own socket. Datagram sockets receive only their own replies. Raw sockets match by 16-bit identifier and sequence (R-06). | Each probe has its own datagram ICMP socket and matches identifier and sequence. |
 | UDP and TCP samples | Intermediate hops still need administrator rights. | Own socket and error queue per sample. | Own UDP socket, and a bound ICMP socket for the error reply, per sample. |
 | Elevated | The helper runs the same engine. | The helper runs the same engine, with sudo or with capabilities. | The helper runs the same engine. |
 
@@ -95,7 +97,7 @@ A `Q-` number refers to a decision in section 4.
 
 | ID | Requirement |
 |---|---|
-| R-22 | New tests use a fake ICMP transport and gates or counters. They prove that a hop that never answers takes about (N − 1) × interval + timeout, not N × timeout; that the total time is roughly the walk time plus the worst hop; that order is preserved; that sequence numbers are unique; and that cancellation and `MaxDuration` still stop the run. They do not depend on real network timing. |
+| R-22 | A Windows test sends 10 hops × 10 samples with the default interval and timeout, with some hops never answering, and shows that sampling finishes within about 6 seconds after the last hop is discovered (R-29). New tests use a fake ICMP transport and gates or counters. They prove that a hop that never answers takes about (N − 1) × interval + timeout, not N × timeout; that the total time is roughly the walk time plus the worst hop; that order is preserved; that sequence numbers are unique; and that cancellation and `MaxDuration` still stop the run. They do not depend on real network timing. |
 | R-23 | Existing tests keep passing. Version assertions that name 2.4.0 or Elevated 1.2.0 are updated to 2.5.0 and 1.3.0. |
 | R-24 | Before anything is published, the change is built and tested from source on Windows, Linux and macOS, locally and in `.github/workflows/network-tests.yml`. |
 | R-25 | `Vestigium.Helpers.Network.csproj` is set to 2.5.0. `Vestigium.Helpers.Network.Elevated.csproj`, `Vestigium.Helpers.Network.Elevated.Host.csproj` and the host `app.manifest` are set to 1.3.0. Both packages keep MIT and get release notes. The Elevated package depends on `Vestigium.Helpers.Network` 2.5.0. |
@@ -112,6 +114,7 @@ A `Q-` number refers to a decision in section 4.
 | Q-03 | 2026-12-31 | Resolved | Design | Elevated moves to 1.3.0. The helper sends each `PathpingHop` frame when that hop finishes. | Otherwise an elevated caller, such as privileged mode on Linux, could not show finished hops until earlier hops finished. The request contract does not change. |
 | Q-04 | 2026-12-31 | Resolved | Design | A raw-socket sample whose 16-bit sequence and identifier match an outstanding sample waits for that sample. | Pipelining must not count one reply for two samples. |
 | Q-05 | 2026-12-31 | Resolved | Design | Sampling starts when discovery finishes a hop, not from the ordered `OnWalkHop` callback. | The ordered callback waits for earlier discovery hops. |
+| Q-06 | 2026-12-31 | Resolved | Design | Windows path ping probes use the event-based asynchronous mode of `IcmpSendEcho2Ex` and `Icmp6SendEcho2`, with `ThreadPool.RegisterWaitForSingleObject`, `IcmpParseReplies` and `Icmp6ParseReplies`. | Both Windows functions already expose this mode. It avoids blocking thread-pool threads, and it does not need a separate set of threads or a cap that would queue samples. |
 
 ### 4.1 Compatibility
 
@@ -133,6 +136,7 @@ The cases are proved by the tests in `PR18b -- TestSuite.md`.
 | TC-04 | R-12 to R-14 | Later hops finish before earlier hops. | `NetworkProgress` follows completion; `OnHop` and the result stay in hop order; link loss is final. |
 | TC-05 | R-15, R-16 | Cancel, or let `MaxDuration` expire, during discovery and during sampling. | Outstanding samples stop; started hops returned in order. |
 | TC-06 | R-17 to R-20 | Linux refusal, fallback and elevated forwarding. | Same routing as 2.4.0; elevated progress counts finished hops. |
+| TC-07 | R-11, R-29 | Windows: 10 hops × 10 samples, default interval and timeout, some hops never answering. | All 100 samples start on schedule; sampling finishes within about 6 s after the last hop is discovered; round trips and timeouts are parsed correctly for IPv4 and IPv6. |
 
 ## 6. Affected Documents
 
@@ -160,7 +164,7 @@ The documentation is on `documentation/PR18-Pipelined-Pathping-Sampling`, from `
 | Part | Project | Description |
 |---|---|---|
 | PR18.01 | Vestigium.Helpers.Network | Review and squash-merge this documentation into `main`. |
-| PR18.02 | Vestigium.Helpers.Network | Pipeline the samples of each hop for ICMP, UDP and TCP, and keep reply matching accurate, including the Linux raw-socket 16-bit sequence limit (R-01 to R-07). |
+| PR18.02 | Vestigium.Helpers.Network | Pipeline the samples of each hop for ICMP, UDP and TCP, and keep reply matching accurate, including the Linux raw-socket 16-bit sequence limit. On Windows, send path ping ICMP probes with event-based asynchronous calls that do not block thread-pool threads (R-01 to R-07, R-29). |
 | PR18.03 | Vestigium.Helpers.Network | Start sampling a hop as soon as route discovery knows its address, limited by `ParallelHops`, and keep cancellation, `MaxDuration`, the UDP fallback and elevation routing (R-08 to R-11, R-15 to R-17). |
 | PR18.04 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Report `NetworkProgress` when each hop finishes, keep `OnHop` in hop order, and send elevated `PathpingHop` frames when each hop finishes (R-12 to R-14, R-18 to R-20). |
 | PR18.05 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR18 tests, update version assertions, and run the tests from source on Windows, Linux and macOS (R-22 to R-24). |
@@ -179,3 +183,4 @@ The documentation is on `documentation/PR18-Pipelined-Pathping-Sampling`, from `
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 31 Dec 2026 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR18: Pipelined Pathping Sampling. |
+| 2 | 31 Dec 2026 | Nathaniel Wilkinson | Added event-based asynchronous Windows ICMP samples and the Windows test with 10 hops × 10 samples. |
