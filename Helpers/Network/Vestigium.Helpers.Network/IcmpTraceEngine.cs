@@ -370,6 +370,7 @@ internal static class IcmpTraceEngine
                 try
                 {
                     macIcmp = new Socket(family, SocketType.Dgram, family == AddressFamily.InterNetworkV6 ? ProtocolType.IcmpV6 : ProtocolType.Icmp);
+                    macIcmp.Bind(new IPEndPoint(family == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0));
                     macIcmp.ReceiveTimeout = timeoutMs;
                 }
                 catch (SocketException)
