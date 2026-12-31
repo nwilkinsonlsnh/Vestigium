@@ -114,7 +114,24 @@ internal static class IcmpTraceEngine
             var probeCheck = await IcmpTransportFactory.Current.SendAsync(
                 new IcmpProbeRequest(resolved, buffer, Math.Min(timeoutMs, 1000), 1, false, options.InterfaceIndex, options.SourceAddress, 1),
                 token).ConfigureAwait(false);
-            if (probeCheck.Status == IcmpEchoStatus.ProtocolForbidden)
+            if (probeCheck.Status == IcmpEchoStatus.ProtocolForbidden && options.PathpingHandoff is { } handoff)
+            {
+                // A path ping forwards as one Pathping operation, so the trace must not forward itself.
+                var pathpingRoute = NetworkElevation.Route(NetworkOperation.Pathping, supportedInProcess: true);
+                if (pathpingRoute == ElevationRoute.UseProvider)
+                {
+                    handoff.Required = true;
+                    return new IcmpTraceResult(jobId, target, resolvedText, NetworkJobStatus.Success, false, ProbeProtocol.Icmp, 0, [])
+                    {
+                        NeedsElevation = true
+                    };
+                }
+
+                handoff.Required = false;
+                protocol = ProbeProtocol.Udp;
+                elevationSuggested = true;
+            }
+            else if (probeCheck.Status == IcmpEchoStatus.ProtocolForbidden)
             {
                 var route = NetworkElevation.Route(NetworkOperation.Trace, supportedInProcess: true);
                 if (route == ElevationRoute.UseProvider)

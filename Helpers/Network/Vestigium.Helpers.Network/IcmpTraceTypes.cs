@@ -29,6 +29,10 @@ public sealed class IcmpTraceOptions
     public bool AllProbes { get; set; }
     public Action<IcmpTraceHop>? OnHop { get; set; }
 
+    // Set only by PathpingEngine. When the initial Linux check finds ICMP refused,
+    // the trace asks whether the whole path ping should run in the elevated helper.
+    internal PathpingElevationHandoff? PathpingHandoff { get; set; }
+
     internal IcmpTraceOptions Clone() => new()
     {
         MaxHops = MaxHops,
@@ -45,7 +49,8 @@ public sealed class IcmpTraceOptions
         Family = Family,
         ResolveNames = ResolveNames,
         AllProbes = AllProbes,
-        OnHop = OnHop
+        OnHop = OnHop,
+        PathpingHandoff = PathpingHandoff
     };
 }
 
@@ -79,4 +84,9 @@ public sealed record IcmpTraceResult(
 {
     public bool NeedsElevation { get; init; }
     public bool ElevationSuggested { get; init; }
+}
+
+internal sealed class PathpingElevationHandoff
+{
+    public bool Required { get; set; }
 }

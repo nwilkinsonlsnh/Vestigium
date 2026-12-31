@@ -112,6 +112,7 @@ internal sealed class OperationDispatcher(bool capabilitiesOnly = false)
                 if (RequestValidator.ValidatePathping(req) is { } err)
                     throw new ElevationException("InvalidInput", err);
 
+                var progressQueue = new PathpingProgressQueue(sendProgress);
                 var opts = new PathpingOptions
                 {
                     MaxHops = req.MaxHops,
@@ -128,20 +129,14 @@ internal sealed class OperationDispatcher(bool capabilitiesOnly = false)
                     SourceAddress = req.SourceAddress,
                     Family = req.Family,
                     MaxDuration = req.MaxDurationMs is { } md ? TimeSpan.FromMilliseconds(md) : null,
-                    OnWalkHop = hop =>
-                    {
-                        var hopJson = ElevationFrame.SerializePayload(hop);
-                        _ = sendProgress("IcmpTraceHop", hopJson);
-                    },
-                    OnHop = hop =>
-                    {
-                        var hopJson = ElevationFrame.SerializePayload(hop);
-                        _ = sendProgress("PathpingHop", hopJson);
-                    }
+                    ParallelHops = req.ParallelHops ?? PathpingOptions.DefaultParallelHops,
+                    OnWalkHop = hop => progressQueue.Enqueue("IcmpTraceHop", ElevationFrame.SerializePayload(hop)),
+                    OnHop = hop => progressQueue.Enqueue("PathpingHop", ElevationFrame.SerializePayload(hop))
                 };
                 var job = NetworkHelper.Pathping(req.Target, opts);
                 using var reg = cancellationToken.Register(job.Cancel);
                 var result = await job.RunAsync(cancellationToken).ConfigureAwait(false);
+                await progressQueue.CompleteAsync().ConfigureAwait(false);
                 return ElevationFrame.SerializePayload(result);
             }
 
@@ -219,6 +214,50 @@ internal sealed class OperationDispatcher(bool capabilitiesOnly = false)
 
             default:
                 throw new ElevationException("UnknownOperation", $"Operation '{operation}' is not supported.");
+        }
+    }
+}
+
+internal sealed class PathpingProgressQueue
+{
+    private readonly Func<string, JsonElement, Task> _sendProgress;
+    private readonly object _gate = new();
+    private Task _tail = Task.CompletedTask;
+
+    public PathpingProgressQueue(Func<string, JsonElement, Task> sendProgress) => _sendProgress = sendProgress;
+
+    public void Enqueue(string type, JsonElement payload)
+    {
+        lock (_gate)
+            _tail = SendAfterAsync(_tail, type, payload);
+    }
+
+    public async Task CompleteAsync()
+    {
+        Task tail;
+        lock (_gate)
+            tail = _tail;
+        await tail.ConfigureAwait(false);
+    }
+
+    private async Task SendAfterAsync(Task previous, string type, JsonElement payload)
+    {
+        try
+        {
+            await previous.ConfigureAwait(false);
+        }
+        catch
+        {
+            // A failed progress write does not stop later frames or replace the result.
+        }
+
+        try
+        {
+            await _sendProgress(type, payload).ConfigureAwait(false);
+        }
+        catch
+        {
+            // A failed progress write does not replace the path ping result.
         }
     }
 }
