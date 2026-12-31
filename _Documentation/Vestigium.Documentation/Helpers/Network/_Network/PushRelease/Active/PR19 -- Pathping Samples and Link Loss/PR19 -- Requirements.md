@@ -1,0 +1,218 @@
+# PR19 — Requirements
+
+**Application:** Vestigium.Helpers.Network
+**Status:** Draft
+**Release:** PR19 — Pathping Samples and Link Loss
+**Slices:** a implementation, b test suite, c documentation
+
+## 1. Summary
+
+Helpers.Network PR19 returns every path ping sample to the caller, allows up to 1,000 samples per hop with fractional-millisecond intervals, and fixes false link loss next to routers that do not answer probes sent directly to them.
+
+The user ran vPathPing on Windows with `Vestigium.Helpers.Network` 2.5.0, and the run took about 10.2 s. The result still contains only totals and minimum, maximum and average round-trip times. Callers cannot compute a median, percentiles, jitter or confidence from those totals. The current link-loss calculation also blames the hop before a router that ignores direct probes.
+
+The result is published to NuGet as `Vestigium.Helpers.Network` 2.6.0. `Vestigium.Helpers.Network.Elevated` moves to 1.4.0, because the helper must accept 1,000 samples, receive fractional intervals, and produce the new samples and link-loss values. Both packages stay MIT.
+
+**Breaking change in 2.6.0:** `PathpingHop.LinkLossPercent` changes from `double` to `double?`. See section 4.1.
+
+## 2. Motivation
+
+| Place | What 2.5.0 does | Cost | Fixed by |
+|---|---|---|---|
+| `PathpingEngine.SampleHopAsync` | Reduces each hop's replies to counts and `MinMs`, `MaxMs` and `AverageMs`. | Callers cannot analyze individual samples with `Vestigium.Helpers.Analytics`. | R-01 to R-06 |
+| `PathpingOptions.MaxSamplesPerHop` | Allows at most 100 samples per hop. | Callers cannot send a longer series of samples. | R-07 |
+| `PathpingElevationRequest.SampleIntervalMs` | Carries the interval as an `int`. The caller casts the interval to whole milliseconds. | 33.333 ms becomes 33 ms in an elevated run, and an interval below 1 ms becomes 0. | R-08 to R-11, R-19 |
+| `PathpingEngine.ApplyLinkLoss` | Subtracts each hop's loss from the loss of the immediately following hop, including silent hops. | A hop before a router that ignores direct probes shows a false 100% link loss. | R-12 to R-18 |
+
+## 3. Specification
+
+What the release requires. This file wins on scope. The slices do not add scope.
+
+A `Q-` number refers to a decision in section 4.
+
+### 3.1 Per-Sample Data
+
+| ID | Requirement |
+|---|---|
+| R-01 | Add a read-only list `SampleDetails` to `PathpingHop`. `PathpingHop.Samples` is already the `int` count of sent samples and keeps its name and meaning. |
+| R-02 | Each `PathpingSample` has `Sequence` (the logical sequence `hop.Ttl * 1000 + i`, for sample i starting at 1, for ICMP, UDP and TCP), `SentOffsetMs` (milliseconds from the start of the run to the moment the sample was actually sent), `RoundtripMs`, and `Status`. `RoundtripMs` is the fractional round-trip time for a reply and `null` for a lost sample. `Lost` is a derived property, true when `Status` is not `Success`, and is not written to JSON. |
+| R-03 | The list is in ascending `Sequence` order, even when replies arrive out of order. It is wrapped in a read-only collection and is never `null`. A hop that was silent during discovery has an empty list. |
+| R-04 | ICMP counts `Success` as a reply. UDP and TCP count `Success` and `TtlExpired` as replies, as today, and store both as sample status `Success`. Lost samples keep `TimedOut`, `DestinationUnreachable`, `ProtocolForbidden` or `Failed`; any other unsuccessful result is stored as `Failed`. |
+| R-05 | The list contains the samples counted in `Samples`. As today, a probe interrupted by cancellation is not counted as sent, and it is not added to the list. Samples never started because of cancellation or `MaxDuration` are not added. The number of lost entries equals `Lost`, and the number of successful entries equals `Received`. |
+| R-06 | `MinMs`, `MaxMs`, `AverageMs`, the counts and `HopLossPercent` keep their current calculations. Both callbacks (`OnHop` and elevated progress) and the final result carry the samples. `Vestigium.Helpers.Network` does not take a dependency on `Vestigium.Helpers.Analytics`; callers pass the round-trip times of successful samples to Analytics themselves. |
+
+```csharp
+public enum PathpingSampleStatus
+{
+    Success,
+    TimedOut,
+    DestinationUnreachable,
+    ProtocolForbidden,
+    Failed
+}
+
+public sealed record PathpingSample(
+    int Sequence,
+    double SentOffsetMs,
+    double? RoundtripMs,
+    PathpingSampleStatus Status)
+{
+    [JsonIgnore]
+    public bool Lost => Status != PathpingSampleStatus.Success;
+}
+```
+
+`SentOffsetMs` uses the run's monotonic `Stopwatch`, which starts before discovery. For an elevated run it is measured from the start of the path ping inside the helper. `SentOffsetMs` is rounded to 3 decimal places and `RoundtripMs` to 2 decimal places.
+
+### 3.2 Sample Limit and Fractional Intervals
+
+| ID | Requirement |
+|---|---|
+| R-07 | `PathpingOptions.MaxSamplesPerHop` changes from 100 to 1,000. The library and `RequestValidator` in the elevated helper both accept 1 to 1,000 and reject 0, negative values and 1,001. The default stays 10. |
+| R-08 | `PathpingOptions.SampleInterval` stays a `TimeSpan`. It accepts `TimeSpan.Zero` and every positive value down to one tick (100 nanoseconds). Negative values are still rejected. The default stays 200 ms. |
+| R-09 | For each hop, sample i (1-based) is sent at **hop start + (i − 1) × `SampleInterval`**. The time is computed in `TimeSpan` ticks, without rounding the interval to whole milliseconds. The probe starts without waiting for earlier replies. |
+| R-10 | The scheduler waits asynchronously for the remaining time and checks the clock again after waking. It never sends early on purpose. A late wake does not move later samples, because each sample is scheduled from the hop start. With an interval of zero, all samples start without waiting. The operating system's timer resolution limits actual precision, especially below 1 ms. |
+| R-11 | The logical sequence stays `hop.Ttl * 1000 + i`. With i from 1 to 1,000, hop 1 uses 1001–2000 and hop 2 uses 2001–3000, so sequences remain unique across hops. The Linux raw-socket 16-bit collision rule from PR18 stays. |
+
+Example: 30 samples over 1 s means `SamplesPerHop = 30` and `SampleInterval = TimeSpan.FromSeconds(1) / 30`, which is 333,333 ticks, about 33.3333 ms. Sample 1 is sent at 0, sample 2 at about 33.333 ms, and sample 30 at about 966.667 ms. The hop finishes about 1 s after its sampling starts, plus up to one `Timeout` if the last samples are lost. Dividing by N keeps the rate at N samples per unit of time; the next sample, if there were one, would start at 1 s.
+
+### 3.3 Link Loss and Hop Status
+
+| ID | Requirement |
+|---|---|
+| R-12 | Change `PathpingHop.LinkLossPercent` from `double` to `double?`. This is a breaking change in 2.6.0. Do not add a second link-loss property. |
+| R-13 | A hop is **answering** when `Received > 0`. Its final status is `Responding`. Walk the final hop list in TTL order. |
+| R-14 | When a hop has 100% loss and any later hop is answering, set its status to `NoDirectReply` and its link loss to `null`. This includes a hop that was silent during discovery and a hop that answered discovery but ignored every sample. `HopLossPercent` stays 100. |
+| R-15 | When a hop has no received samples and no later hop is answering, set its status to `NoReply` and its link loss to `null`. |
+| R-16 | For each answering hop, find the next answering hop, skipping non-answering hops between them. Set the earlier hop's `LinkLossPercent` to `max(0, next.HopLossPercent − this.HopLossPercent)`. If there is no later answering hop, set it to `null`. Link loss is never negative. |
+| R-17 | Add `RateLimitSuspected`, a `bool?`. In the final result it is `true` when an answering hop has partial loss (greater than 0% and less than 100%) and the next answering hop has less loss than it does. It is `false` for every other hop in the final result. The link loss in the suspected case is 0. |
+| R-18 | Compute these fields once, after sampling, including for partial results after cancellation or `MaxDuration`. `OnHop` and elevated `PathpingHop` progress frames are still delivered when the hop finishes, before later hops are known. They carry the samples, with `LinkLossPercent = null`, `Status = Unknown` and `RateLimitSuspected = null`. Callers read final link loss and status from `PathpingResult.Hops`. |
+
+```csharp
+public enum PathpingHopStatus
+{
+    Unknown,
+    Responding,
+    NoDirectReply,
+    NoReply
+}
+```
+
+Add `Status` (`PathpingHopStatus`, default `Unknown`) and `RateLimitSuspected` (`bool?`) as init-only properties on `PathpingHop`, like `SampleDetails`.
+
+#### Reported example
+
+The user's route was: hop 1 `172.16.0.1` with 0% loss, hop 2 `10.26.1.219` with 100%, hops 3–5 silent, hop 6 with 0%, hop 7 `216.21.171.131` with 100%, and hops 8–10 with 0%. Hop 1 showed Link Loss 100, and hop 6 showed Link Loss 100. The new output is:
+
+| Hop | Address | Hop loss | Status | LinkLossPercent | RateLimitSuspected |
+|---|---|---|---|---|---|
+| 1 | `172.16.0.1` | 0% | `Responding` | 0 | false |
+| 2 | `10.26.1.219` | 100% | `NoDirectReply` | null | false |
+| 3 | silent | 100% | `NoDirectReply` | null | false |
+| 4 | silent | 100% | `NoDirectReply` | null | false |
+| 5 | silent | 100% | `NoDirectReply` | null | false |
+| 6 | answering address | 0% | `Responding` | 0 | false |
+| 7 | `216.21.171.131` | 100% | `NoDirectReply` | null | false |
+| 8 | answering address | 0% | `Responding` | 0 | false |
+| 9 | answering address | 0% | `Responding` | 0 | false |
+| 10 | answering address | 0% | `Responding` | null | false |
+
+### 3.4 Elevated Helper
+
+| ID | Requirement |
+|---|---|
+| R-19 | Add an optional init-only field `long? SampleIntervalTicks` to `PathpingElevationRequest`. The 2.6.0 caller always sends the exact `SampleInterval.Ticks`. It still sends `SampleIntervalMs`, set to the interval truncated to whole milliseconds, for compatibility. When `SampleIntervalTicks` is present, helper 1.4.0 uses it; when it is absent, the helper uses `SampleIntervalMs`. |
+| R-20 | Helper validation accepts `SampleIntervalTicks` from 0 through 60,000 ms (600,000,000 ticks), matching the existing limit of `SampleIntervalMs`, and rejects negative or larger values. The existing validation of `SampleIntervalMs` stays. |
+| R-21 | The helper serializes the whole `PathpingResult` and each progress `PathpingHop` with `ElevationProtocol.JsonOptions`. After the helper is rebuilt against 2.6.0, both already carry `SampleDetails`, `Status`, `RateLimitSuspected` and the nullable link loss. No separate result mapping is needed. The caller returns these fields unchanged to its caller. |
+| R-22 | JSON size: use compact JSON objects with the existing camel-case names and omit null fields. Do not add addresses, payloads or diagnostic text to each sample. A typical result of 1,000 samples × 30 hops is about 2.5 MB of sample data (about 82 bytes per sample). The test requires the final serialized result at 1,000 × 30 to be at most 4 MiB, well below the existing 16 MiB response frame limit. A single progress frame carries at most one hop, about 85 KB. No field is dropped and no frame limit changes. |
+| R-23 | Release `Vestigium.Helpers.Network.Elevated` 1.4.0, including the host and `app.manifest`. Protocol version stays 1. Pair 2.6.0 with 1.4.0. |
+
+### 3.5 Tests and Release
+
+| ID | Requirement |
+|---|---|
+| R-24 | Add the tests in `PR19b -- TestSuite.md`. The existing test projects pass on Windows, Linux and macOS. |
+| R-25 | Set versions, release notes, READMEs, living documents and roadmap as `PR19c -- Documentation.md` describes. Leave the PR19 folder in `Active`. |
+| R-26 | After the feature is squash-merged into `main`, the user publishes `Vestigium.Helpers.Network` 2.6.0, then `Vestigium.Helpers.Network.Elevated` 1.4.0, with vNugetPub. |
+| R-27 | Follow-up in `nwilkinsonlsnh/Vestigium.Suite`: once both packages are published, the open vPathPing PR01 (Suite PR #76) moves to 2.6.0 and 1.4.0 and adds the behavior in section 3.6. That change is not part of this library slice. |
+
+### 3.6 Suite Follow-up: vPathPing PR01 (Suite PR #76)
+
+This follow-up stays in vPathPing PR01. It does not create a new Suite slice.
+
+| ID | Requirement |
+|---|---|
+| S-01 | Add `--ping-rate N/time`, default `30/1s`. N is the number of samples per hop, from 1 to 1,000. The time is a positive number followed by `ms`, `s` or `m`. Examples: `--ping-rate 30/1s`, `--ping-rate 30/1000ms`, `--ping-rate 300/5s`, `--ping-rate 60/1m`. Set `SamplesPerHop = N` and `SampleInterval = time / N`, using exact ticks. The command, its aliases and the options ignore case, both at the `vestigium` prompt and on the direct command line, and the time units ignore case (`30/1S`, `30/1000MS`, `60/1M`). |
+| S-02 | Reject an invalid or zero N, N above 1,000, a zero or negative time, a missing time, or an unknown unit with a usage error (exit 2). `--ping-rate` cannot be combined with `--samples` or `--interval`; combining them is a usage error that says to use one or the other. The existing `--samples` and `--interval` options remain and override the corresponding default value when used without `--ping-rate`. `--samples` accepts up to 1,000. A single sample is sent immediately. |
+| S-03 | Add a separate **Statistics** table to the console output and a **Statistics** sheet to the Excel export, with one row per hop. Compute the values with `Vestigium.Helpers.Analytics` from the successful samples of that hop: median, 95th percentile, 99th percentile, jitter and a 95% confidence interval. Jitter is the mean of the absolute differences between consecutive successful round-trip times, in sequence order. Lost samples are excluded from latency statistics. Show `-` when there is not enough data. JSON export includes the samples and statistics. |
+| S-04 | Add highlights to the Excel **Overview** sheet: destination median and 95th percentile, the hop with the highest jitter, the hop with the highest link loss, and the number of hops with `NoDirectReply` and with suspected rate limiting. |
+| S-05 | Show **Completed in** in a readable format: `850 ms`, `10.2 s`, `2 min 5.3 s`, `1 h 2 min 5 s`, `1 d 3 h 2 min`. Use whole milliseconds below 1 second; seconds with one decimal below 1 minute; minutes and seconds with one decimal below 1 hour; hours, minutes and whole seconds below 1 day; and days, hours and minutes from 1 day. If rounding reaches the next unit, show the next format (for example, 999.6 ms becomes `1.0 s`). Use the same value in the console and the Overview sheet. |
+| S-06 | Add a **Status** column to the hop table and exports. Show `Responding`, `No direct reply` and `No reply` for the final statuses, and add `Rate limiting suspected` when `RateLimitSuspected` is true. Show `-` for a null link loss. The existing loss column still shows each hop's own loss. |
+| S-07 | If the export file is open or locked by another program, print a plain message without a stack trace: `Cannot export to "<path>" because the file is open in another program or locked. Close the file and try again.` Keep the results already shown on the console and exit with code 3. |
+| S-08 | Update vPathPing PR01's documentation, help text and tests for S-01 to S-07, together with the progress change already recorded by Helpers.Network PR18 if it is still outstanding. |
+
+## 4. Decisions
+
+| # | Date | Status | Decided by | Decision | Reason |
+|---|---|---|---|---|---|
+| Q-01 | 2026-12-31 | Decided | User | Add per-sample data, raise the limit to 1,000 samples per hop, support fractional intervals, and fix link loss. | vPathPing needs to show statistics for rates such as 30 samples over 1 s, and the current link loss is wrong next to routers that ignore direct probes. |
+| Q-02 | 2026-12-31 | Resolved | Design | Change `LinkLossPercent` to `double?` and document the breaking change. | One field holds one value. A second nullable field would leave the old field reporting a misleading 0, and existing callers would keep reading it. |
+| Q-03 | 2026-12-31 | Resolved | Design | Use the hop status name `NoDirectReply`. | It says exactly what was measured: the hop did not answer probes sent to it, while later hops answered. |
+| Q-04 | 2026-12-31 | Resolved | Design | Elevated moves to 1.4.0 and gets the optional request field `SampleIntervalTicks`. | The existing request truncates the interval to whole milliseconds. The published 1.3.0 helper also has the old limit of 100 compiled in, because `MaxSamplesPerHop` is a `const`, and it does not produce the new result fields. |
+| Q-05 | 2026-12-31 | Resolved | Design | Store sent time as an offset from the run start and serialize ordinary JSON objects. | An offset comes from the monotonic clock and takes less space than a UTC timestamp. Ordinary objects at the maximum size stay well within the frame limit, so a custom array format is not needed. |
+| Q-06 | 2026-12-31 | Decided | User | vPathPing adds case-insensitive `--ping-rate N/time`, default 30 per second. | The caller gives a rate and the system calculates the interval. |
+
+### 4.1 Compatibility
+
+**Breaking change in `Vestigium.Helpers.Network` 2.6.0:** the seventh positional parameter and property of `PathpingHop`, `LinkLossPercent`, changes from `double` to `double?`. This changes the property, the constructor and `Deconstruct`. Applications compiled against earlier versions must be recompiled, and code that reads the value must handle `null`, for example by showing no value. JSON for the last hop and for hops where link loss cannot be computed no longer contains a numeric link loss; the elevated JSON omits null fields.
+
+- The new properties are init-only additions. Existing positional arguments keep their positions.
+- `SampleDetails`, `Status` and `RateLimitSuspected` default to an empty list, `Unknown` and `null`.
+- An older helper (1.3.0) used with 2.6.0 rejects more than 100 samples, uses the whole-millisecond `SampleIntervalMs`, and returns no samples and the old link-loss values. Use Elevated 1.4.0 with 2.6.0.
+- An older caller used with helper 1.4.0 sends no `SampleIntervalTicks`; the helper uses `SampleIntervalMs`. An older caller that reads the helper's JSON directly can see a null or missing link loss.
+- Helper pairing remains recommended as 2.6.0 with 1.4.0.
+
+## 5. Test Cases
+
+See `PR19b -- TestSuite.md`.
+
+## 6. Affected Documents
+
+See `PR19c -- Documentation.md`.
+
+## 7. Out of scope
+
+- Changes to vPathPing itself, which are the Suite follow-up in section 3.6.
+- Changing the library defaults of `SamplesPerHop`, `SampleInterval`, `Timeout` or `ParallelHops`.
+- Adding statistics to `Vestigium.Helpers.Network`, or a dependency on `Vestigium.Helpers.Analytics`.
+- Changing `IcmpTrace` or `PathMtu`.
+- Publishing. The user publishes with vNugetPub.
+
+## 8. Path
+
+This slice follows Helpers.Network PR18. The `Completed` folder of `_Network` holds PR15, PR16, PR17 and PR18, so this slice is PR19. The Elevated changes are part of this slice and do not use an Elevated slice number.
+
+The documentation is on `documentation/PR19-Pathping-Samples-and-Link-Loss`, from `main` at `22152b3`. The implementation is on `feature/PR19-Pathping-Samples-and-Link-Loss`, after this documentation is squash-merged into `main`.
+
+| Part | Project | Description |
+|---|---|---|
+| PR19.01 | Vestigium.Helpers.Network | Review and squash-merge this documentation into `main`. |
+| PR19.02 | Vestigium.Helpers.Network | Record ordered per-sample data for ICMP, UDP and TCP, raise the sample limit to 1,000, and keep fractional-millisecond scheduling (R-01 to R-11). |
+| PR19.03 | Vestigium.Helpers.Network | Compute link loss between consecutive answering hops and add the hop status and rate-limit flag (R-12 to R-18). |
+| PR19.04 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Forward the exact interval to the elevated helper, accept 1,000 samples in helper validation, and return samples and the new hop fields (R-19 to R-23). |
+| PR19.05 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR19 tests, update existing tests for the new limits, link loss and versions, and run the tests from source on Windows, Linux and macOS (R-24). |
+| PR19.06 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Set 2.6.0 and 1.4.0, document the breaking change, and update the package notes, READMEs and living documents. The slice folder stays in `Active` until the user moves it (R-25). |
+| PR19.07 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.6.0, then `Vestigium.Helpers.Network.Elevated` 1.4.0, with vNugetPub (R-26). |
+| PR19.08 | Vestigium.Suite | After 2.6.0 and 1.4.0 are published, update the open vPathPing PR01 (Suite PR #76) with ping rate, statistics, duration format, hop statuses and the export-locked message (R-27). |
+
+## 9. Slices
+
+- [x] `PR19a -- Implementation.md` — the change
+- [x] `PR19b -- TestSuite.md` — what proves it
+- [x] `PR19c -- Documentation.md` — requirements and design updates
+
+## 10. Revision History
+
+| Revision | Date | Author | Description |
+|---|---|---|---|
+| 1 | 31 Dec 2026 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR19: Pathping Samples and Link Loss. |
