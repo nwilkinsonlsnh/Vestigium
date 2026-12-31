@@ -24,9 +24,9 @@ The parts are the same as in section 8 of `PR19 -- Requirements.md`.
 | Part | Project | Description |
 |---|---|---|
 | PR19.01 | Vestigium.Helpers.Network | Review and squash-merge this documentation into `main`. |
-| PR19.02 | Vestigium.Helpers.Network | Record ordered per-sample data for ICMP, UDP and TCP, raise the sample limit to 1,000, keep fractional-millisecond scheduling, and record phase timings and sample spans (R-01 to R-11, R-28 to R-33). |
+| PR19.02 | Vestigium.Helpers.Network | Record ordered per-sample data for ICMP, UDP and TCP, raise the sample limit to 1,000, keep fractional-millisecond scheduling, and record phase timings and sample spans, enforce the minimum interval of 1 ms, and set the new defaults (R-01 to R-11, R-28 to R-33, R-35, R-36). |
 | PR19.03 | Vestigium.Helpers.Network | Compute link loss between consecutive answering hops and add the hop status and rate-limit flag (R-12 to R-18). |
-| PR19.04 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Forward the exact interval to the elevated helper, accept 1,000 samples in helper validation, and return samples and the new hop fields (R-19 to R-23). |
+| PR19.04 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Forward the exact interval to the elevated helper, accept 1,000 samples and enforce the minimum interval in helper validation, and return samples and the new hop fields (R-19 to R-23, R-35). |
 | PR19.05 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR19 tests, update existing tests for the new limits, link loss and versions, and run the tests from source on Windows, Linux and macOS (R-24). |
 | PR19.06 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Set 2.6.0 and 1.4.0, document the breaking change, and update the package notes, READMEs and living documents. The slice folder stays in `Active` until the user moves it (R-25). |
 | PR19.07 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.6.0, then `Vestigium.Helpers.Network.Elevated` 1.4.0, with vNugetPub (R-26). |
@@ -114,6 +114,14 @@ public TimeSpan? SampleSpan => SampleDetails.Count == 0
 
 8. In `RunElevatedAsync`, return the helper's result without changing its timings. Set `TotalElapsed` on the early timeout result and on the partial result built after cancellation.
 
-## 7. Versions (PR19.06)
+## 7. Flood Protection and Defaults (PR19.02, PR19.04)
+
+1. In `PathpingTypes.cs`, set `DefaultSamplesPerHop` to 100 and the initial `SampleInterval` to 10 ms. Add `public static TimeSpan MinSampleInterval => TimeSpan.FromMilliseconds(1);` to `PathpingOptions`.
+2. In `PathpingEngine.Guard`, keep the existing check for a negative `SampleInterval`. Then, if `o.SamplesPerHop > 1` and `o.SampleInterval < PathpingOptions.MinSampleInterval`, throw `new ArgumentOutOfRangeException(nameof(o.SampleInterval), "SampleInterval must be at least 1 ms when SamplesPerHop is greater than 1 (at most 1,000 samples per second per hop).")`. Make sure direct internal calls to `PathpingEngine.RunAsync` cannot skip this check.
+3. In `RequestValidator.ValidatePathping`, keep the checks that reject negative intervals and intervals above 60,000 ms. Apply the minimum-interval check to the effective interval, throwing `ArgumentOutOfRangeException` with the same parameter name and message.
+4. In `OperationDispatcher`, catch that `ArgumentOutOfRangeException` around `RequestValidator.ValidatePathping` and throw `ElevationException("InvalidInput", ...)` with the message, without the parameter-name suffix.
+5. Keep the scheduler's handling of a single sample with interval zero.
+
+## 8. Versions (PR19.06)
 
 Set the versions and release notes listed in `PR19c -- Documentation.md`.
