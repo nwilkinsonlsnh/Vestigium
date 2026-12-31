@@ -131,7 +131,7 @@ internal sealed class OperationDispatcher(bool capabilitiesOnly = false)
                     MaxDuration = req.MaxDurationMs is { } md ? TimeSpan.FromMilliseconds(md) : null,
                     ParallelHops = req.ParallelHops ?? PathpingOptions.DefaultParallelHops,
                     OnWalkHop = hop => progressQueue.Enqueue("IcmpTraceHop", ElevationFrame.SerializePayload(hop)),
-                    OnHop = hop => progressQueue.Enqueue("PathpingHop", ElevationFrame.SerializePayload(hop))
+                    OnHopCompleted = hop => progressQueue.Enqueue("PathpingHop", ElevationFrame.SerializePayload(hop))
                 };
                 var job = NetworkHelper.Pathping(req.Target, opts);
                 using var reg = cancellationToken.Register(job.Cancel);

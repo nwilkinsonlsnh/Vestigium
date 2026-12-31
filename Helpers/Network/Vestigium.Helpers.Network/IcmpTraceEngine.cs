@@ -149,6 +149,8 @@ internal static class IcmpTraceEngine
             }
         }
 
+        options.PathpingHandoff?.OnProtocolSettled?.Invoke(protocol, resolved);
+
         var hops = new List<IcmpTraceHop>();
         var pendingEmit = new Dictionary<int, IcmpTraceHop>();
         var nextEmitTtl = 1;
@@ -208,6 +210,7 @@ internal static class IcmpTraceEngine
                 }
 
                 hops.Add(hop);
+                options.PathpingHandoff?.OnHopDiscovered?.Invoke(hop, reached && hop.Ttl == reachedTtl);
                 pendingEmit[hop.Ttl] = hop;
 
                 // Release hops to OnHop in strict TTL order (R-22).
@@ -286,7 +289,7 @@ internal static class IcmpTraceEngine
             {
                 ProbeProtocol.Udp => await UdpProbeCoreAsync(target, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
                 ProbeProtocol.Tcp => await TcpProbeCoreAsync(target, options.TcpPort, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
-                _ => await IcmpProbeCoreAsync(target, buffer, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false)
+                _ => await IcmpProbeCoreAsync(target, buffer, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token, options.PathpingHandoff is not null).ConfigureAwait(false)
             };
 
             probes.Add(row);
@@ -331,10 +334,13 @@ internal static class IcmpTraceEngine
         int probe,
         int interfaceIndex,
         string? sourceAddress,
-        CancellationToken token)
+        CancellationToken token,
+        bool useAsyncSampleTransport = false)
     {
         var req = new IcmpProbeRequest(target, buffer, timeoutMs, ttl, false, interfaceIndex, sourceAddress, (ttl * 100) + probe);
-        var reply = await IcmpTransportFactory.Current.SendAsync(req, token).ConfigureAwait(false);
+        var reply = useAsyncSampleTransport
+            ? await IcmpTransportFactory.Current.SendSampleAsync(req, token).ConfigureAwait(false)
+            : await IcmpTransportFactory.Current.SendAsync(req, token).ConfigureAwait(false);
         var addr = reply.Status == IcmpEchoStatus.TimedOut ? null : reply.Address;
         return new IcmpTraceProbe(ttl, probe, ProbeProtocol.Icmp, reply.Status, addr, reply.RoundtripTimeMs, reply.Detail)
         {

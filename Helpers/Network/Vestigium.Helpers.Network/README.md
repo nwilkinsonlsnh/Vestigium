@@ -6,8 +6,8 @@ Workstation inventory and protocol jobs for diagnostic hosts. Not a CLI. Not `pi
 
 | Field | Value |
 |---|---|
-| Package | `Vestigium.Helpers.Network` 2.4.0 |
-| Version rule | `2.4.0` (PR17) discovers and samples several path ping hops at the same time with `PathpingOptions.ParallelHops` (default 10), and forwards the whole path ping to the elevated helper when needed. `2.3.0` (PR16) adds the public egress interface lookup (`GetEgressAsync`), optional adapter MTU capping (`LimitToAdapterMtu`) and largest-size-first probing (`StartWithMaxPayload`) for `PathMtu`, and too-big refusal origin (`Local`/`Path`/`Unknown`), responder address, and detail across Windows, Linux, and macOS. |
+| Package | `Vestigium.Helpers.Network` 2.5.0 |
+| Version rule | `2.5.0` (PR18) sends the samples of each path ping hop on the `SampleInterval` schedule without waiting for earlier replies, starts sampling each hop as soon as discovery finds it, reports finished hops through `NetworkProgress` as they finish (while keeping `OnHop` and `Hops` in hop order), and uses event-based non-blocking Windows ICMP (`IcmpSendEcho2Ex` / `Icmp6SendEcho2`). `2.4.0` (PR17) discovers and samples several path ping hops at the same time with `PathpingOptions.ParallelHops` (default 10), and forwards the whole path ping to the elevated helper when needed. `2.3.0` (PR16) adds the public egress interface lookup (`GetEgressAsync`), optional adapter MTU capping (`LimitToAdapterMtu`) and largest-size-first probing (`StartWithMaxPayload`) for `PathMtu`, and too-big refusal origin (`Local`/`Path`/`Unknown`), responder address, and detail across Windows, Linux, and macOS. |
 | TFM | `net10.0` (Windows, Linux, macOS) |
 | APPID | `Network` (`NetworkCatalog.AppId`) |
 | EVENTID | Reserved 14500–14999 (used through 14560) |

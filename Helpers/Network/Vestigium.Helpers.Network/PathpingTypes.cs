@@ -27,6 +27,7 @@ public sealed class PathpingOptions
     public TimeSpan? MaxDuration { get; set; }
     public Action<PathpingHop>? OnHop { get; set; }
     public Action<IcmpTraceHop>? OnWalkHop { get; set; }
+    internal Action<PathpingHop>? OnHopCompleted { get; set; }
 
     /// <summary>
     /// Number of hops discovered and sampled at the same time, from 1 to 30. The default is 10.

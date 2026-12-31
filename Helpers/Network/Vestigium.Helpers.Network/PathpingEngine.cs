@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Threading.Channels;
 using Vestigium.Helpers;
 
 namespace Vestigium.Helpers.Network;
@@ -41,6 +42,12 @@ internal static class PathpingEngine
             throw new ArgumentOutOfRangeException(nameof(o.MaxDuration), "MaxDuration must be greater than zero.");
     }
 
+    private abstract record CoordinatorEvent;
+    private sealed record ProtocolSettledEvent(ProbeProtocol Protocol, IPAddress TargetIp) : CoordinatorEvent;
+    private sealed record HopDiscoveredEvent(IcmpTraceHop Hop, bool Reached) : CoordinatorEvent;
+    private sealed record SampleFinishedEvent(int Ttl, PathpingHop? Hop, Exception? Error) : CoordinatorEvent;
+    private sealed record WalkFinishedEvent(IcmpTraceResult Walk) : CoordinatorEvent;
+
     internal static async Task<PathpingResult> RunAsync(
         string jobId,
         string target,
@@ -56,55 +63,255 @@ internal static class PathpingEngine
         if (boundedCts is not null && options.MaxDuration is { } md)
             boundedCts.CancelAfter(md);
         var runToken = boundedCts?.Token ?? token;
+        using var workCts = CancellationTokenSource.CreateLinkedTokenSource(runToken);
 
-        var handoff = new PathpingElevationHandoff();
+        var events = Channel.CreateUnbounded<CoordinatorEvent>(new UnboundedChannelOptions
+        {
+            SingleReader = true,
+            SingleWriter = false
+        });
+
+        var handoff = new PathpingElevationHandoff
+        {
+            OnProtocolSettled = (proto, ip) => events.Writer.TryWrite(new ProtocolSettledEvent(proto, ip)),
+            OnHopDiscovered = (hop, reached) => events.Writer.TryWrite(new HopDiscoveredEvent(hop, reached))
+        };
+
         var walkJob = IcmpTraceEngine.Create(target, ToTrace(options, parallelHops, handoff));
-        IcmpTraceResult walk;
+        var walkTask = RunWalkAsync(walkJob, jobId, target, options, workCts.Token, token, events.Writer);
+
+        ProbeProtocol? settledProtocol = null;
+        IPAddress? targetIp = null;
+        IcmpTraceResult? walk = null;
+        var reachedTtl = int.MaxValue;
+        var walkDone = false;
+
+        var discoveredAnswering = new HashSet<int>();
+        var finishedAnswering = 0;
+        var pendingQueue = new List<IcmpTraceHop>();
+        var running = new Dictionary<int, (Task Task, CancellationTokenSource Cts)>();
+        var completedSlots = new Dictionary<int, PathpingHop>();
+        var emittedTtls = new HashSet<int>();
+        var emittedHops = new List<PathpingHop>();
+        var nextEmitTtl = 1;
+
+        bool CanStartSampling()
+        {
+            if (token.IsCancellationRequested || runToken.IsCancellationRequested || workCts.IsCancellationRequested)
+                return false;
+            if (options.MaxDuration is { } limit && started.Elapsed >= limit)
+                return false;
+            return settledProtocol.HasValue;
+        }
+
+        void FlushOrderedOnHop()
+        {
+            while (nextEmitTtl <= reachedTtl && completedSlots.TryGetValue(nextEmitTtl, out var ready))
+            {
+                if (emittedTtls.Add(ready.Ttl))
+                {
+                    emittedHops.Add(ready);
+                    options.OnHop?.Invoke(ready);
+                }
+
+                nextEmitTtl++;
+            }
+        }
+
+        void StartQueuedHops()
+        {
+            while (running.Count < parallelHops && pendingQueue.Count > 0 && CanStartSampling())
+            {
+                var hop = pendingQueue[0];
+                pendingQueue.RemoveAt(0);
+                if (hop.Ttl > reachedTtl || completedSlots.ContainsKey(hop.Ttl) || running.ContainsKey(hop.Ttl))
+                    continue;
+
+                var hopCts = CancellationTokenSource.CreateLinkedTokenSource(workCts.Token);
+                var proto = settledProtocol!.Value;
+                var ip = targetIp;
+                var task = RunSampleTaskAsync(hop, ip, proto, options, started, hopCts.Token, token, events.Writer);
+                running[hop.Ttl] = (task, hopCts);
+            }
+        }
+
         try
         {
-            walk = await walkJob.RunAsync(runToken).ConfigureAwait(false);
+            while (!walkDone || running.Count > 0 || (pendingQueue.Count > 0 && CanStartSampling()))
+            {
+                var ev = await events.Reader.ReadAsync(CancellationToken.None).ConfigureAwait(false);
+                switch (ev)
+                {
+                    case ProtocolSettledEvent ps:
+                        settledProtocol = ps.Protocol;
+                        targetIp = ps.TargetIp;
+                        StartQueuedHops();
+                        break;
+
+                    case HopDiscoveredEvent hd:
+                        if (hd.Reached && hd.Hop.Ttl < reachedTtl)
+                        {
+                            reachedTtl = hd.Hop.Ttl;
+                            pendingQueue.RemoveAll(h => h.Ttl > reachedTtl);
+                            discoveredAnswering.RemoveWhere(ttl => ttl > reachedTtl);
+                            foreach (var ttl in running.Keys.Where(t => t > reachedTtl).ToList())
+                            {
+                                try { running[ttl].Cts.Cancel(); } catch (ObjectDisposedException) { }
+                            }
+                            foreach (var ttl in completedSlots.Keys.Where(t => t > reachedTtl).ToList())
+                                completedSlots.Remove(ttl);
+                        }
+
+                        if (hd.Hop.Ttl > reachedTtl)
+                            break;
+
+                        if (string.IsNullOrWhiteSpace(hd.Hop.Address))
+                        {
+                            if (!completedSlots.ContainsKey(hd.Hop.Ttl))
+                            {
+                                var silent = new PathpingHop(hd.Hop.Ttl, null, 0, 0, 0, 100.0, 0, null, null, null, hd.Hop.Name);
+                                completedSlots[hd.Hop.Ttl] = silent;
+                                options.OnHopCompleted?.Invoke(silent);
+                                FlushOrderedOnHop();
+                            }
+                        }
+                        else if (!completedSlots.ContainsKey(hd.Hop.Ttl) && !running.ContainsKey(hd.Hop.Ttl) && pendingQueue.All(h => h.Ttl != hd.Hop.Ttl))
+                        {
+                            discoveredAnswering.Add(hd.Hop.Ttl);
+                            pendingQueue.Add(hd.Hop);
+                            StartQueuedHops();
+                        }
+                        break;
+
+                    case SampleFinishedEvent sf:
+                        if (running.Remove(sf.Ttl, out var entry))
+                            entry.Cts.Dispose();
+
+                        if (sf.Error is not null)
+                        {
+                            if (sf.Ttl <= reachedTtl)
+                                throw sf.Error;
+                            StartQueuedHops();
+                            break;
+                        }
+
+                        if (sf.Hop is { } sampled && sf.Ttl <= reachedTtl)
+                        {
+                            completedSlots[sf.Ttl] = sampled;
+                            options.OnHopCompleted?.Invoke(sampled);
+
+                            if (!string.IsNullOrWhiteSpace(sampled.Address))
+                            {
+                                finishedAnswering++;
+                                var known = Math.Max(discoveredAnswering.Count, finishedAnswering);
+                                progress?.Report(new NetworkProgress
+                                {
+                                    JobId = jobId,
+                                    Phase = "Sample",
+                                    Sequence = sampled.Ttl,
+                                    Sent = finishedAnswering,
+                                    Received = known,
+                                    LastStatus = $"{sampled.Received}/{sampled.Samples}",
+                                    LastRoundtripMs = sampled.AverageMs.HasValue ? (long)sampled.AverageMs.Value : null
+                                });
+                            }
+
+                            FlushOrderedOnHop();
+                        }
+
+                        StartQueuedHops();
+                        break;
+
+                    case WalkFinishedEvent wf:
+                        walk = wf.Walk;
+                        walkDone = true;
+                        if (handoff.Required)
+                            break;
+
+                        settledProtocol ??= SettledProtocol(walk);
+                        if (targetIp is null && walk.ResolvedAddress is not null && IPAddress.TryParse(walk.ResolvedAddress, out var parsed))
+                            targetIp = parsed;
+
+                        if (walk.Reached && walk.Hops.Count > 0)
+                        {
+                            var maxWalkTtl = walk.Hops[^1].Ttl;
+                            if (maxWalkTtl < reachedTtl)
+                                reachedTtl = maxWalkTtl;
+                        }
+
+                        progress?.Report(new NetworkProgress
+                        {
+                            JobId = jobId,
+                            Phase = "Walk",
+                            Sent = walk.HopCount,
+                            Received = walk.Hops.Count(h => h.Address is not null),
+                            LastStatus = settledProtocol.Value.ToString()
+                        });
+
+                        // Ensure any hop present in walk.Hops that has not been queued yet is accounted for.
+                        foreach (var wh in walk.Hops)
+                        {
+                            if (wh.Ttl > reachedTtl)
+                                continue;
+                            if (string.IsNullOrWhiteSpace(wh.Address))
+                            {
+                                if (!completedSlots.ContainsKey(wh.Ttl) && CanStartSampling())
+                                {
+                                    var silent = new PathpingHop(wh.Ttl, null, 0, 0, 0, 100.0, 0, null, null, null, wh.Name);
+                                    completedSlots[wh.Ttl] = silent;
+                                    options.OnHopCompleted?.Invoke(silent);
+                                }
+                            }
+                            else if (!completedSlots.ContainsKey(wh.Ttl) && !running.ContainsKey(wh.Ttl) && pendingQueue.All(h => h.Ttl != wh.Ttl))
+                            {
+                                discoveredAnswering.Add(wh.Ttl);
+                                pendingQueue.Add(wh);
+                            }
+                        }
+
+                        FlushOrderedOnHop();
+                        StartQueuedHops();
+                        break;
+                }
+
+                if (walkDone && handoff.Required && running.Count == 0)
+                    break;
+            }
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        catch (Exception)
         {
-            walk = new IcmpTraceResult(jobId + "-walk", target, null, NetworkJobStatus.TimedOut, false, options.Protocol ?? ProbeProtocol.Icmp, 0, []);
+            await workCts.CancelAsync().ConfigureAwait(false);
+            try { await walkTask.ConfigureAwait(false); } catch { }
+            foreach (var (_, (_, cts)) in running)
+            {
+                try { cts.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            try { await Task.WhenAll(running.Values.Select(v => v.Task)).ConfigureAwait(false); } catch { }
+            foreach (var (_, (_, cts)) in running)
+                cts.Dispose();
+            throw;
         }
 
         if (handoff.Required)
-            return await RunElevatedAsync(jobId, target, options, parallelHops, started, token, runToken).ConfigureAwait(false);
+            return await RunElevatedAsync(jobId, target, options, parallelHops, started, token, runToken, progress).ConfigureAwait(false);
 
-        var protocol = SettledProtocol(walk);
-        var hops = new List<PathpingHop>();
-        var cancelled = token.IsCancellationRequested;
-        var needsElevation = walk.NeedsElevation;
-        var targetIp = walk.ResolvedAddress is not null && IPAddress.TryParse(walk.ResolvedAddress, out var parsed)
-            ? parsed
-            : null;
-        progress?.Report(new NetworkProgress
+        walk ??= await walkTask.ConfigureAwait(false);
+        var protocol = settledProtocol ?? SettledProtocol(walk);
+
+        // Flush any remaining completed hops in hop order (for example if cancelled with a gap).
+        foreach (var kv in completedSlots.Where(kv => kv.Key <= reachedTtl).OrderBy(kv => kv.Key))
         {
-            JobId = jobId,
-            Phase = "Walk",
-            Sent = walk.HopCount,
-            Received = walk.Hops.Count(h => h.Address is not null),
-            LastStatus = protocol.ToString()
-        });
+            if (emittedTtls.Add(kv.Key))
+            {
+                emittedHops.Add(kv.Value);
+                options.OnHop?.Invoke(kv.Value);
+            }
+        }
 
-        await SampleDiscoveredHopsAsync(
-            walk.Hops,
-            targetIp,
-            protocol,
-            options,
-            parallelHops,
-            started,
-            runToken,
-            token,
-            jobId,
-            hops,
-            progress).ConfigureAwait(false);
+        emittedHops.Sort((a, b) => a.Ttl.CompareTo(b.Ttl));
 
-        if (token.IsCancellationRequested)
-            cancelled = true;
-
-        var withLinkLoss = ApplyLinkLoss(hops);
+        var cancelled = token.IsCancellationRequested;
+        var withLinkLoss = ApplyLinkLoss(emittedHops);
         var status = DecideStatus(cancelled, walk, withLinkLoss);
         IcmpEchoEngine.LogFinished(status, $"pathping job={jobId} target={target} hops={withLinkLoss.Count}");
 
@@ -118,89 +325,55 @@ internal static class PathpingEngine
             walk,
             withLinkLoss)
         {
-            NeedsElevation = needsElevation
+            NeedsElevation = walk.NeedsElevation
         };
     }
 
-    private static async Task SampleDiscoveredHopsAsync(
-        IReadOnlyList<IcmpTraceHop> discovered,
+    private static async Task<IcmpTraceResult> RunWalkAsync(
+        NetworkJob<IcmpTraceResult> walkJob,
+        string jobId,
+        string target,
+        PathpingOptions options,
+        CancellationToken workToken,
+        CancellationToken callerToken,
+        ChannelWriter<CoordinatorEvent> writer)
+    {
+        IcmpTraceResult walk;
+        try
+        {
+            walk = await walkJob.RunAsync(workToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!callerToken.IsCancellationRequested)
+        {
+            walk = new IcmpTraceResult(jobId + "-walk", target, null, NetworkJobStatus.TimedOut, false, options.Protocol ?? ProbeProtocol.Icmp, 0, []);
+        }
+        catch (OperationCanceledException)
+        {
+            walk = new IcmpTraceResult(jobId + "-walk", target, null, NetworkJobStatus.Cancelled, false, options.Protocol ?? ProbeProtocol.Icmp, 0, []);
+        }
+
+        writer.TryWrite(new WalkFinishedEvent(walk));
+        return walk;
+    }
+
+    private static async Task RunSampleTaskAsync(
+        IcmpTraceHop hop,
         IPAddress? targetIp,
         ProbeProtocol protocol,
         PathpingOptions options,
-        int parallelHops,
         Stopwatch started,
         CancellationToken runToken,
         CancellationToken callerToken,
-        string jobId,
-        List<PathpingHop> hops,
-        IProgress<NetworkProgress>? progress)
+        ChannelWriter<CoordinatorEvent> writer)
     {
-        var slots = new PathpingHop?[discovered.Count];
-        var startedHop = new bool[discovered.Count];
-        var running = new Dictionary<Task<PathpingHop>, int>();
-        var next = 0;
-        var nextReport = 0;
-        using var sampleCts = CancellationTokenSource.CreateLinkedTokenSource(runToken);
-
-        bool CanStart()
-        {
-            if (callerToken.IsCancellationRequested || runToken.IsCancellationRequested || sampleCts.IsCancellationRequested)
-                return false;
-            if (options.MaxDuration is { } limit && started.Elapsed >= limit)
-                return false;
-            return next < discovered.Count;
-        }
-
         try
         {
-            while (next < discovered.Count || running.Count > 0)
-            {
-                while (running.Count < parallelHops && CanStart())
-                {
-                    var index = next++;
-                    startedHop[index] = true;
-                    running[SampleHopAsync(discovered[index], targetIp, protocol, options, started, sampleCts.Token, callerToken)] = index;
-                }
-
-                if (running.Count == 0)
-                    break;
-
-                var done = await Task.WhenAny(running.Keys).ConfigureAwait(false);
-                var indexDone = running[done];
-                running.Remove(done);
-                slots[indexDone] = await done.ConfigureAwait(false);
-
-                while (nextReport < discovered.Count && startedHop[nextReport] && slots[nextReport] is { } sampled)
-                {
-                    hops.Add(sampled);
-                    options.OnHop?.Invoke(sampled);
-                    progress?.Report(new NetworkProgress
-                    {
-                        JobId = jobId,
-                        Phase = "Sample",
-                        Sequence = sampled.Ttl,
-                        Sent = sampled.Samples,
-                        Received = sampled.Received,
-                        LastStatus = $"{sampled.Received}/{sampled.Samples}",
-                        LastRoundtripMs = sampled.AverageMs.HasValue ? (long)sampled.AverageMs.Value : null
-                    });
-                    nextReport++;
-                }
-            }
+            var sampled = await SampleHopAsync(hop, targetIp, protocol, options, started, runToken, callerToken).ConfigureAwait(false);
+            writer.TryWrite(new SampleFinishedEvent(hop.Ttl, sampled, null));
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            await sampleCts.CancelAsync().ConfigureAwait(false);
-            try
-            {
-                await Task.WhenAll(running.Keys).ConfigureAwait(false);
-            }
-            catch
-            {
-                // The original sampling or callback error is rethrown below.
-            }
-
-            throw;
+            writer.TryWrite(new SampleFinishedEvent(hop.Ttl, null, ex));
         }
     }
 
@@ -211,7 +384,8 @@ internal static class PathpingEngine
         int parallelHops,
         Stopwatch started,
         CancellationToken token,
-        CancellationToken runToken)
+        CancellationToken runToken,
+        IProgress<NetworkProgress>? progress)
     {
         int? maxDurationMs = null;
         if (options.MaxDuration is { } limit)
@@ -249,7 +423,11 @@ internal static class PathpingEngine
             ParallelHops = parallelHops
         };
 
-        var received = new List<PathpingHop>();
+        var receivedByTtl = new Dictionary<int, PathpingHop>();
+        var emittedTtls = new HashSet<int>();
+        var nextEmitTtl = 1;
+        var walkKnownAnswering = 0;
+        var finishedAnswering = 0;
         var gate = new object();
         var closed = false;
 
@@ -259,13 +437,39 @@ internal static class PathpingEngine
             {
                 if (closed)
                     return;
+
                 if (item is PathpingHop hop)
                 {
-                    received.Add(hop);
-                    options.OnHop?.Invoke(hop);
+                    receivedByTtl[hop.Ttl] = hop;
+                    options.OnHopCompleted?.Invoke(hop);
+
+                    if (!string.IsNullOrWhiteSpace(hop.Address))
+                    {
+                        finishedAnswering++;
+                        var known = Math.Max(walkKnownAnswering, finishedAnswering);
+                        progress?.Report(new NetworkProgress
+                        {
+                            JobId = jobId,
+                            Phase = "Sample",
+                            Sequence = hop.Ttl,
+                            Sent = finishedAnswering,
+                            Received = known,
+                            LastStatus = $"{hop.Received}/{hop.Samples}",
+                            LastRoundtripMs = hop.AverageMs.HasValue ? (long)hop.AverageMs.Value : null
+                        });
+                    }
+
+                    while (receivedByTtl.TryGetValue(nextEmitTtl, out var ready))
+                    {
+                        if (emittedTtls.Add(ready.Ttl))
+                            options.OnHop?.Invoke(ready);
+                        nextEmitTtl++;
+                    }
                 }
                 else if (item is IcmpTraceHop walkHop)
                 {
+                    if (!string.IsNullOrWhiteSpace(walkHop.Address))
+                        walkKnownAnswering++;
                     options.OnWalkHop?.Invoke(walkHop);
                 }
             }
@@ -279,7 +483,14 @@ internal static class PathpingEngine
                 OnProgress,
                 runToken).ConfigureAwait(false);
             lock (gate)
+            {
                 closed = true;
+                foreach (var kv in receivedByTtl.OrderBy(kv => kv.Key))
+                {
+                    if (emittedTtls.Add(kv.Key))
+                        options.OnHop?.Invoke(kv.Value);
+                }
+            }
             return result;
         }
         catch (OperationCanceledException)
@@ -288,7 +499,12 @@ internal static class PathpingEngine
             lock (gate)
             {
                 closed = true;
-                partial = received.OrderBy(h => h.Ttl).ToList();
+                partial = receivedByTtl.Values.OrderBy(h => h.Ttl).ToList();
+                foreach (var h in partial)
+                {
+                    if (emittedTtls.Add(h.Ttl))
+                        options.OnHop?.Invoke(h);
+                }
             }
 
             var withLinkLoss = ApplyLinkLoss(partial);
@@ -313,57 +529,68 @@ internal static class PathpingEngine
         if (string.IsNullOrWhiteSpace(hop.Address))
             return new PathpingHop(hop.Ttl, null, 0, 0, 0, 100.0, 0, null, null, null, hop.Name);
 
-        var rtts = new List<long>();
-        var sent = 0;
         var timeoutMs = (int)options.Timeout.TotalMilliseconds;
         var payload = new byte[options.BufferSize];
         Array.Fill(payload, (byte)'p');
+        var hopIp = protocol == ProbeProtocol.Icmp ? IPAddress.Parse(hop.Address) : null;
+        var hopClock = Stopwatch.StartNew();
+        var interval = options.SampleInterval;
+        var sampleTasks = new List<Task<(bool Sent, long? Rtt)>>(options.SamplesPerHop);
 
         for (var i = 1; i <= options.SamplesPerHop; i++)
         {
+            if (i > 1 && interval > TimeSpan.Zero)
+            {
+                var targetTime = TimeSpan.FromTicks(interval.Ticks * (i - 1));
+                while (true)
+                {
+                    if (callerToken.IsCancellationRequested || runToken.IsCancellationRequested)
+                        break;
+                    if (options.MaxDuration is { } lim && started.Elapsed >= lim)
+                        break;
+
+                    var remaining = targetTime - hopClock.Elapsed;
+                    if (remaining <= TimeSpan.Zero)
+                        break;
+
+                    try
+                    {
+                        await Task.Delay(remaining, runToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                }
+            }
+
             if (callerToken.IsCancellationRequested || runToken.IsCancellationRequested)
                 break;
             if (options.MaxDuration is { } limit && started.Elapsed >= limit)
                 break;
 
-            try
+            var sampleIndex = i;
+            if (protocol == ProbeProtocol.Icmp)
             {
-                if (protocol == ProbeProtocol.Icmp)
-                {
-                    var hopIp = IPAddress.Parse(hop.Address);
-                    var reply = await IcmpTransportFactory.Current.SendAsync(
-                        new IcmpProbeRequest(hopIp, payload, timeoutMs, 128, false, options.InterfaceIndex, options.SourceAddress, (hop.Ttl * 1000) + i),
-                        runToken).ConfigureAwait(false);
-                    sent++;
-                    if (reply.Status == IcmpEchoStatus.Success)
-                        rtts.Add(reply.RoundtripTimeMs);
-                }
-                else if (targetIp is not null)
-                {
-                    // R-34: UDP and TCP samples are sent to the target with the hop's TTL.
-                    var probe = protocol == ProbeProtocol.Udp
-                        ? await IcmpTraceEngine.UdpProbeCoreAsync(targetIp, timeoutMs, hop.Ttl, i, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false)
-                        : await IcmpTraceEngine.TcpProbeCoreAsync(targetIp, options.TcpPort, timeoutMs, hop.Ttl, i, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false);
-                    sent++;
-                    if (SampleHit(probe))
-                        rtts.Add(probe.RoundtripTimeMs);
-                }
+                sampleTasks.Add(SendIcmpSampleAsync(hopIp!, payload, timeoutMs, hop.Ttl, sampleIndex, options, runToken));
             }
-            catch (OperationCanceledException)
+            else if (targetIp is not null)
             {
-                break;
+                sampleTasks.Add(SendFallbackSampleAsync(targetIp, protocol, timeoutMs, hop, sampleIndex, options, runToken));
             }
+        }
 
-            if (i < options.SamplesPerHop && options.SampleInterval > TimeSpan.Zero)
+        var sent = 0;
+        var rtts = new List<long>(sampleTasks.Count);
+        if (sampleTasks.Count > 0)
+        {
+            var outcomes = await Task.WhenAll(sampleTasks).ConfigureAwait(false);
+            foreach (var outcome in outcomes)
             {
-                try
-                {
-                    await Task.Delay(options.SampleInterval, runToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    break;
-                }
+                if (outcome.Sent)
+                    sent++;
+                if (outcome.Rtt.HasValue)
+                    rtts.Add(outcome.Rtt.Value);
             }
         }
 
@@ -386,6 +613,51 @@ internal static class PathpingEngine
             max,
             avg,
             hop.Name);
+    }
+
+    private static async Task<(bool Sent, long? Rtt)> SendIcmpSampleAsync(
+        IPAddress hopIp,
+        byte[] payload,
+        int timeoutMs,
+        int ttl,
+        int sampleIndex,
+        PathpingOptions options,
+        CancellationToken runToken)
+    {
+        try
+        {
+            var reply = await IcmpTransportFactory.Current.SendSampleAsync(
+                new IcmpProbeRequest(hopIp, payload, timeoutMs, 128, false, options.InterfaceIndex, options.SourceAddress, (ttl * 1000) + sampleIndex),
+                runToken).ConfigureAwait(false);
+            return (true, reply.Status == IcmpEchoStatus.Success ? reply.RoundtripTimeMs : null);
+        }
+        catch (OperationCanceledException)
+        {
+            return (false, null);
+        }
+    }
+
+    private static async Task<(bool Sent, long? Rtt)> SendFallbackSampleAsync(
+        IPAddress targetIp,
+        ProbeProtocol protocol,
+        int timeoutMs,
+        IcmpTraceHop hop,
+        int i,
+        PathpingOptions options,
+        CancellationToken runToken)
+    {
+        try
+        {
+            // R-34: UDP and TCP samples are sent to the target with the hop's TTL.
+            var probe = protocol == ProbeProtocol.Udp
+                ? await IcmpTraceEngine.UdpProbeCoreAsync(targetIp, timeoutMs, hop.Ttl, i, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false)
+                : await IcmpTraceEngine.TcpProbeCoreAsync(targetIp, options.TcpPort, timeoutMs, hop.Ttl, i, options.InterfaceIndex, options.SourceAddress, runToken).ConfigureAwait(false);
+            return (true, SampleHit(probe) ? probe.RoundtripTimeMs : null);
+        }
+        catch (OperationCanceledException)
+        {
+            return (false, null);
+        }
     }
 
     internal static ProbeProtocol SettledProtocol(IcmpTraceResult walk)
