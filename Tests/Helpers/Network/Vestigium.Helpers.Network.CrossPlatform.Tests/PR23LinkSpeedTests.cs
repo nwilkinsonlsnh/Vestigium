@@ -337,7 +337,7 @@ public sealed class PR23LinkSpeedTests : IDisposable
         Assert.Equal("2.10.0", net.Element("Version")!.Value);
         Assert.Equal("MIT", net.Element("PackageLicenseExpression")!.Value);
         Assert.Equal(
-            "PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, and fixes the CA1416 compiler warning in CounterSampleEngine.cs.",
+            "PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, fixes the CA1416 compiler warning in CounterSampleEngine.cs, and fixes four intermittent test failures: elevated pathping sample order, Linux route fixture isolation, the echo-series rate-window check, and shared logger event 14515.",
             net.Element("PackageReleaseNotes")!.Value);
         Assert.Equal("1.7.0", Props("Vestigium.Helpers.Network.Elevated").Element("Version")!.Value);
         Assert.Equal("1.7.0", Props("Vestigium.Helpers.Network.Elevated.Host").Element("Version")!.Value);
