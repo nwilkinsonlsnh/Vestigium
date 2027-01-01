@@ -2,7 +2,7 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR22-DOC
-**Version:** 1
+**Version:** 2
 **Status:** Draft
 **Date:** 1 January 2027
 **Companions:** `PR22 -- Requirements.md`, `PR22a -- Implementation.md`, `PR22b -- TestSuite.md`
@@ -28,7 +28,7 @@ As in PR21, the living documents and package READMEs are updated at close-out of
 | `_Documentation/Vestigium.Documentation/Helpers/Network/Elevated/Application/DesignSpec-Rev-1a.md` | Record that the helper is rebuilt with 2.9.0 and that no route operation is added. |
 | `Helpers/Network/Vestigium.Helpers.Network/README.md` | Version 2.9.0. In plain language, explain `RouteMetric`, `InterfaceMetric`, `EffectiveMetric`, `InterfaceStatus`, `InterfaceAddress`, `InterfaceAddresses`, `IsOnLink` and `ActiveOnly`. State that `Metric` is unchanged, that Linux and macOS have no separate interface metric so `EffectiveMetric` equals the route metric, and that `ActiveOnly` defaults to false. |
 | `Helpers/Network/Vestigium.Helpers.Network.Elevated/README.md` | Version 1.7.0, its dependency on 2.9.0, and the recommendation to pair them. |
-| Vestigium.Suite vRoute living documents and help | Suite follow-up S-02 to S-08: effective metric, active routes, Status, On-link, Interface address, workbook filters, Mask width and the summary title. Update at the end of Route PR01. |
+| Vestigium.Suite vRoute and Cli.Core living documents and help | Suite follow-up S-02 to S-09: grouped console view, `--all`, unknown status, shared Adapters workbook sheet in Cli.Core, flat Routes sheet and CSV, nested JSON, workbook filters, Mask width and the summary title. Update at the end of Route PR01. |
 
 Both package project files get `PackageReleaseNotes`:
 
@@ -46,7 +46,7 @@ The documentation change removes `Placeholder.md` from `_Network/PushRelease/Act
 3. Pack both packages locally and check the versions, the MIT license, the READMEs, the release notes and the Elevated dependency on 2.9.0.
 4. After the feature is squash-merged into `main`, the user publishes with vNugetPub: `Vestigium.Helpers.Network` 2.9.0 first, then `Vestigium.Helpers.Network.Elevated` 1.7.0. No one else publishes.
 5. In Vestigium.Suite, update the network package versions to 2.9.0 and 1.7.0 on the Route PR01 branch (S-01).
-6. In Vestigium.Suite, make the vRoute Route PR01 fixes (S-02 to S-08).
+6. In Vestigium.Suite, make the vRoute Route PR01 fixes (S-02 to S-09).
 
 ## 3. Website
 
@@ -59,3 +59,4 @@ The `Vestigium.Helpers.Network` and `Vestigium.Helpers.Network.Elevated` entries
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Updated the Suite follow-up to the agreed vRoute design. The library API is unchanged. |

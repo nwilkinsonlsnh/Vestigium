@@ -2,7 +2,7 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR22-TEST
-**Version:** 1
+**Version:** 2
 **Status:** Draft
 **Date:** 1 January 2027
 **Companions:** `PR22 -- Requirements.md`, `PR22a -- Implementation.md`, `PR22c -- Documentation.md`
@@ -67,13 +67,16 @@ These are done on the user's Windows PC, and later with vRoute in the Suite foll
 | M-03 | Compare `InterfaceAddress` with the Interface column of `route print`, such as `172.16.0.250`. | The addresses match. If an interface has several addresses and the first one differs, record which address Windows shows. |
 | M-04 | Compare on-link routes, whose Gateway column says "On-link". | `IsOnLink` is true for those routes and false for routes with a gateway. |
 | M-05 | On Linux, compare a down interface that still has a route, and loopback. | The down interface is `Down`. Loopback is `Up`. |
+| M-06 | In the Suite follow-up, run vRoute by default and with `--all`, including adapters that are up, down and unknown. | The default is grouped by adapter as S-02 describes, hides down adapters and shows unknown adapters as "Unknown". `--all` puts down adapters and their routes at the bottom. Direct routes show "On-link", and Metric shows the effective metric (S-02, S-03). |
+| M-07 | Export the same routes to a workbook, CSV and JSON. | The workbook has one Adapters row per adapter and one flat Routes row per route, with the columns in S-04 and S-05. CSV is the flat Routes table, and JSON nests routes under each adapter (S-06). The workbook has filter buttons, the adjusted Mask width and the summary title "Summary" (S-07 to S-09). |
 
 ## 6. Not covered
 
-Choosing which of several interface addresses Windows shows, beyond recording the result of M-03. Suite display, export and workbook changes.
+Choosing which of several interface addresses Windows shows, beyond recording the result of M-03. Suite display, export and workbook changes are checked in the Suite follow-up (M-06, M-07).
 
 ## Revision History
 
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Updated the Suite follow-up to the agreed vRoute design. The library API is unchanged. |

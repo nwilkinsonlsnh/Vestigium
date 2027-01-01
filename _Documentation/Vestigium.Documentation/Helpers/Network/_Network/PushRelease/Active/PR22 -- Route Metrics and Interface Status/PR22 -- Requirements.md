@@ -101,18 +101,21 @@ macOS: an interface is `Up` when its flags include `IFF_UP` and `IFF_RUNNING`. O
 
 ### 3.8 Suite Follow-up
 
-These steps happen in `nwilkinsonlsnh/Vestigium.Suite` after both packages are published. They are not part of the library implementation. They are the vRoute fixes of Route PR01.
+These steps happen in `nwilkinsonlsnh/Vestigium.Suite` after both packages are published. They are not part of the library implementation. They are the vRoute changes of Route PR01, following the design the user agreed.
 
 | ID | Requirement |
 |---|---|
-| S-01 | Update the Suite to `Vestigium.Helpers.Network` 2.9.0 and `Vestigium.Helpers.Network.Elevated` 1.7.0 on the Route PR01 branch. |
-| S-02 | Show the effective metric, and include the route metric in the export. |
-| S-03 | Show only routes on interfaces that are up by default, add `--all` to include routes on down interfaces, and add a Status column. |
-| S-04 | Show "On-link" as the gateway text when `IsOnLink` is true. |
-| S-05 | Add an Interface address column from `InterfaceAddress`. |
-| S-06 | Add workbook filter buttons. |
-| S-07 | Set the Mask column width. |
-| S-08 | Use the summary title "Summary". |
+| S-01 | Update the Suite to `Vestigium.Helpers.Network` 2.9.0 and `Vestigium.Helpers.Network.Elevated` 1.7.0 on the Route PR01 branch. The library API in this slice stays as specified. |
+| S-02 | The console default is a grouped view, with one group per adapter. Each adapter gets a header line with the adapter name, index, status and adapter metric, followed by an `Addresses:` line listing all of its addresses of both families. Beneath that, a table lists its routes with the columns Family, Destination, Gateway, Metric (effective) and Protocol. Gateway shows "On-link" for direct routes, when `IsOnLink` is true. |
+| S-03 | By default, vRoute uses `ActiveOnly = true`, which includes adapters that are up and hides adapters that are down. Adapters whose status is unknown stay in the default view and show "Unknown". Add `--all` to include routes on adapters that are down, and group those routes at the bottom. |
+| S-04 | Add an **Adapters** sheet to the workbook, with one row per adapter: name, index, status, adapter metric and all addresses. Build it as a shared component in `Cli/Vestigium.Suite.Cli.Core`, so vIpConfig can reuse it later. |
+| S-05 | Keep the workbook **Routes** sheet flat, with one complete record per row. Include adapter name and index, Route metric, Adapter metric, Effective metric, Status, Interface address (the first entry in `InterfaceAddresses`, the addresses of the route's family), Mask and Persistent. |
+| S-06 | CSV stays the flat Routes table. JSON nests routes under each adapter. |
+| S-07 | Add workbook filter buttons. |
+| S-08 | Set the Mask column width. |
+| S-09 | Use the summary title "Summary". |
+
+Both the grouped console view and the exports use the existing library data. `InterfaceAddresses` contains only the addresses of one route's family, and not every adapter has routes of both families. For the adapter's complete `Addresses:` line and the **Adapters** sheet, vRoute can use the existing `NetworkHelper.GetAdapters` and `NetworkAdapter.UnicastAddresses`, which already list both families, matching the adapter by index or name. On Windows, IPv4 and IPv6 can have different adapter metrics. If they differ for one adapter, show both in the adapter header and label each family. On Linux and macOS, where `InterfaceMetric` is null, leave the adapter metric blank or show a dash, and still show `EffectiveMetric`, which equals the route metric. No library API change is needed.
 
 ## 4. Decisions
 
@@ -123,8 +126,9 @@ These steps happen in `nwilkinsonlsnh/Vestigium.Suite` after both packages are p
 | Q-03 | 2027-01-01 | Resolved | Design | On Linux and macOS, `InterfaceMetric` is `null` and `EffectiveMetric` equals `RouteMetric`. | Those systems do not add an interface metric to the route metric. |
 | Q-04 | 2027-01-01 | Resolved | Design | `ActiveOnly` defaults to `false`. | Existing callers keep receiving routes on down interfaces. vRoute can ask for active routes only. |
 | Q-05 | 2027-01-01 | Resolved | Design | Use `InterfaceStatus` rather than a single `IsActive` flag. | A flag cannot tell "down" from "could not be read". |
-| Q-06 | 2027-01-01 | Resolved | Design | Return both `InterfaceAddress` and `InterfaceAddresses`. | The Suite column needs one address, and a caller that needs every address can read the list. |
+| Q-06 | 2027-01-01 | Resolved | Design | Return both `InterfaceAddress` and `InterfaceAddresses`. | A caller can use one address or read the whole list. The Suite uses the first entry in `InterfaceAddresses` for its Interface address column. |
 | Q-07 | 2027-01-01 | Resolved | Design | Versions 2.9.0 and 1.7.0. | Public API changes are additive. |
+| Q-08 | 2027-01-01 | Decided | User | vRoute defaults to a grouped view, puts down adapters at the bottom with `--all`, and shares the Adapters workbook component through Cli.Core (section 3.8). | Agreed Suite design. The library API does not change. |
 
 ### 4.1 Compatibility
 
@@ -169,13 +173,14 @@ The documentation is on `documentation/PR22-Route-Metrics-and-Interface-Status`,
 | PR22.08 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Set versions 2.9.0 and 1.7.0 and update release notes, READMEs and living documents (R-13). |
 | PR22.09 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.9.0, then `Vestigium.Helpers.Network.Elevated` 1.7.0, with vNugetPub (R-13). |
 | PR22.10 | Vestigium.Suite | Update the Suite to 2.9.0 and 1.7.0 on the Route PR01 branch (S-01). |
-| PR22.11 | Vestigium.Suite | vRoute Route PR01: show the effective metric, with the route metric in the export (S-02). |
-| PR22.12 | Vestigium.Suite | vRoute Route PR01: active routes only by default, add `--all`, and add a Status column (S-03). |
-| PR22.13 | Vestigium.Suite | vRoute Route PR01: show "On-link" as the gateway text (S-04). |
-| PR22.14 | Vestigium.Suite | vRoute Route PR01: add an Interface address column (S-05). |
-| PR22.15 | Vestigium.Suite | vRoute Route PR01: add workbook filter buttons (S-06). |
-| PR22.16 | Vestigium.Suite | vRoute Route PR01: set the Mask column width (S-07). |
-| PR22.17 | Vestigium.Suite | vRoute Route PR01: use the summary title "Summary" (S-08). |
+| PR22.11 | Vestigium.Suite | vRoute Route PR01: make the console default a grouped view per adapter, with a header (name, index, status, adapter metric), an `Addresses:` line for both families, and a table of Family, Destination, Gateway ("On-link" for direct routes), Metric (effective) and Protocol (S-02). |
+| PR22.12 | Vestigium.Suite | vRoute Route PR01: hide down adapters by default and keep unknown adapters, showing "Unknown"; add `--all` to include routes on down adapters, grouped at the bottom (S-03). |
+| PR22.13 | Vestigium.Suite | vRoute Route PR01: add the workbook Adapters sheet, one row per adapter, as a shared Cli.Core component for reuse by vIpConfig (S-04). |
+| PR22.14 | Vestigium.Suite | vRoute Route PR01: keep the workbook Routes sheet flat, with one complete record per row, including adapter name and index, Route metric, Adapter metric, Effective metric, Status, Interface address, Mask and Persistent (S-05). |
+| PR22.15 | Vestigium.Suite | vRoute Route PR01: keep CSV as the flat Routes table, and nest routes under each adapter in JSON (S-06). |
+| PR22.16 | Vestigium.Suite | vRoute Route PR01: add workbook filter buttons (S-07). |
+| PR22.17 | Vestigium.Suite | vRoute Route PR01: set the Mask column width (S-08). |
+| PR22.18 | Vestigium.Suite | vRoute Route PR01: use the summary title "Summary" (S-09). |
 
 ## 9. Slices
 
@@ -188,3 +193,4 @@ The documentation is on `documentation/PR22-Route-Metrics-and-Interface-Status`,
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR22: Route Metrics and Interface Status. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Updated the Suite follow-up to the agreed vRoute design. The library API is unchanged. |

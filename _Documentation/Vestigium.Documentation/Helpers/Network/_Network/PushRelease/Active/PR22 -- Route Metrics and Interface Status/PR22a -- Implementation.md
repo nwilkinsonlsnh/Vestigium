@@ -2,7 +2,7 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR22-IMP
-**Version:** 1
+**Version:** 2
 **Status:** Draft
 **Date:** 1 January 2027
 **Companions:** `PR22 -- Requirements.md`, `PR22b -- TestSuite.md`, `PR22c -- Documentation.md`
@@ -28,13 +28,14 @@
 | PR22.08 | Vestigium.Helpers.Network and Vestigium.Helpers.Network.Elevated | Set versions 2.9.0 and 1.7.0 and update release notes, READMEs and living documents (R-13). |
 | PR22.09 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.9.0, then `Vestigium.Helpers.Network.Elevated` 1.7.0, with vNugetPub (R-13). |
 | PR22.10 | Vestigium.Suite | Update the Suite to 2.9.0 and 1.7.0 on the Route PR01 branch (S-01). |
-| PR22.11 | Vestigium.Suite | vRoute Route PR01: show the effective metric, with the route metric in the export (S-02). |
-| PR22.12 | Vestigium.Suite | vRoute Route PR01: active routes only by default, add `--all`, and add a Status column (S-03). |
-| PR22.13 | Vestigium.Suite | vRoute Route PR01: show "On-link" as the gateway text (S-04). |
-| PR22.14 | Vestigium.Suite | vRoute Route PR01: add an Interface address column (S-05). |
-| PR22.15 | Vestigium.Suite | vRoute Route PR01: add workbook filter buttons (S-06). |
-| PR22.16 | Vestigium.Suite | vRoute Route PR01: set the Mask column width (S-07). |
-| PR22.17 | Vestigium.Suite | vRoute Route PR01: use the summary title "Summary" (S-08). |
+| PR22.11 | Vestigium.Suite | vRoute Route PR01: make the console default a grouped view per adapter, with a header (name, index, status, adapter metric), an `Addresses:` line for both families, and a table of Family, Destination, Gateway ("On-link" for direct routes), Metric (effective) and Protocol (S-02). |
+| PR22.12 | Vestigium.Suite | vRoute Route PR01: hide down adapters by default and keep unknown adapters, showing "Unknown"; add `--all` to include routes on down adapters, grouped at the bottom (S-03). |
+| PR22.13 | Vestigium.Suite | vRoute Route PR01: add the workbook Adapters sheet, one row per adapter, as a shared Cli.Core component for reuse by vIpConfig (S-04). |
+| PR22.14 | Vestigium.Suite | vRoute Route PR01: keep the workbook Routes sheet flat, with one complete record per row, including adapter name and index, Route metric, Adapter metric, Effective metric, Status, Interface address, Mask and Persistent (S-05). |
+| PR22.15 | Vestigium.Suite | vRoute Route PR01: keep CSV as the flat Routes table, and nest routes under each adapter in JSON (S-06). |
+| PR22.16 | Vestigium.Suite | vRoute Route PR01: add workbook filter buttons (S-07). |
+| PR22.17 | Vestigium.Suite | vRoute Route PR01: set the Mask column width (S-08). |
+| PR22.18 | Vestigium.Suite | vRoute Route PR01: use the summary title "Summary" (S-09). |
 
 ## Technical detail
 
@@ -94,3 +95,4 @@ The items listed in section 7 of `PR22 -- Requirements.md`.
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Updated the Suite follow-up to the agreed vRoute design. The library API is unchanged. |
