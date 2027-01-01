@@ -145,6 +145,13 @@ Scheduler package. HTTP reachability beyond the short confirm probe. Demo galler
 
 ---
 
+## PR20 — Protocol Statistics and Pathping Sampling Start
+
+Package 2.7.0. `NetworkStackEngine` maps Linux and macOS TCP and UDP counters one at a time. Linux falls back to the platform tables when a counter throws `PlatformNotSupportedException`. Windows keeps the previous mapping and mirrors values into `NullableCounters`.
+
+For path ping only, `IcmpTraceEngine.ProbeHopAsync` reports a hop when its first discovery probe finds an address. Reverse DNS starts separately and is bounded by `WaitAsync` of 1,500 ms. The final result attaches names and per-hop timings. Standalone trace is unchanged.
+
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.

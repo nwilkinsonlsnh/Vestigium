@@ -1,6 +1,6 @@
 # Vestigium.Helpers.Network.Elevated
 
-Cross-platform elevated network helper for `Vestigium.Helpers.Network` (1.4.0, depends on `Vestigium.Helpers.Network` 2.6.0; pair 2.6.0 with 1.4.0).
+Cross-platform elevated network helper for `Vestigium.Helpers.Network` (1.5.0, depends on `Vestigium.Helpers.Network` 2.7.0; pair 2.7.0 with 1.5.0).
 
 Runs only the fixed allow-list of privileged network operations in a short-lived elevated helper process (`Vestigium.Helpers.Network.Elevated.Host`) while keeping the host application unprivileged.
 
@@ -71,3 +71,7 @@ Protocol version remains 1. New `PathMtu` request and result fields added in 1.1
 ## License
 
 MIT — see `LICENSE.md` in the repository root.
+
+## PR20 (1.5.0)
+
+Runs the path ping of `Vestigium.Helpers.Network` 2.7.0. Sampling of a hop starts when that hop is found. The helper returns the per-hop timings and sample completion times. An older helper returns none of those new fields.

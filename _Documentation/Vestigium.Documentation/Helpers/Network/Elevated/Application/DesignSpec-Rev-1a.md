@@ -53,3 +53,8 @@ Host App (unprivileged)
 - `PackElevatedHost` target in `Vestigium.Helpers.Network.Elevated.csproj` restores and publishes the host framework-dependently for all 6 RIDs with `<DebugType>embedded</DebugType>` and excludes `.pdb` files.
 - `build/Vestigium.Helpers.Network.Elevated.targets` is packed in both `build/` and `buildTransitive/` and copies `tools/<rid>/` (single RID when `RuntimeIdentifier` is set, all 6 when portable) to `elevated/<rid>/` on build and publish.
 - `.github/workflows/publish-nuget.yml` includes the vNugetPub `Check symbols` step so symbol packages are validated before push.
+
+## PR20
+
+Status includes Helpers.Network PR20 (1.5.0). The new optional path ping fields pass through the existing result and progress frames. No new elevated operation is added.
+

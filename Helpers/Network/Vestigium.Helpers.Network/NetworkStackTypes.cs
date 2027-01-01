@@ -49,13 +49,56 @@ public sealed record TcpStatisticsSnapshot(
     long ResetConnections,
     long SegmentsReceived,
     long SegmentsSent,
-    long ErrorsReceived);
+    long ErrorsReceived)
+{
+    private readonly TcpStatisticsCounters? _nullableCounters;
+
+    /// <summary>
+    /// The TCP counters, with <c>null</c> for a counter the operating system did not provide.
+    /// When this property was not set, it returns the values of the existing counters.
+    /// </summary>
+    public TcpStatisticsCounters NullableCounters
+    {
+        get => _nullableCounters ?? new TcpStatisticsCounters
+        {
+            ConnectionsAccepted = ConnectionsAccepted,
+            ConnectionsInitiated = ConnectionsInitiated,
+            CumulativeConnections = CumulativeConnections,
+            CurrentConnections = CurrentConnections,
+            FailedConnectionAttempts = FailedConnectionAttempts,
+            ResetConnections = ResetConnections,
+            SegmentsReceived = SegmentsReceived,
+            SegmentsSent = SegmentsSent,
+            ErrorsReceived = ErrorsReceived,
+        };
+        init => _nullableCounters = value;
+    }
+}
 
 public sealed record UdpStatisticsSnapshot(
     long DatagramsReceived,
     long DatagramsSent,
     long IncomingDatagramsDiscarded,
-    long IncomingDatagramsWithErrors);
+    long IncomingDatagramsWithErrors)
+{
+    private readonly UdpStatisticsCounters? _nullableCounters;
+
+    /// <summary>
+    /// The UDP counters, with <c>null</c> for a counter the operating system did not provide.
+    /// When this property was not set, it returns the values of the existing counters.
+    /// </summary>
+    public UdpStatisticsCounters NullableCounters
+    {
+        get => _nullableCounters ?? new UdpStatisticsCounters
+        {
+            DatagramsReceived = DatagramsReceived,
+            DatagramsSent = DatagramsSent,
+            IncomingDatagramsDiscarded = IncomingDatagramsDiscarded,
+            IncomingDatagramsWithErrors = IncomingDatagramsWithErrors,
+        };
+        init => _nullableCounters = value;
+    }
+}
 
 public sealed record IpStatisticsSnapshot(
     long PacketsReceived,

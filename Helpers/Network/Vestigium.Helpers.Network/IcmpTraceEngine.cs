@@ -281,32 +281,123 @@ internal static class IcmpTraceEngine
     {
         var probes = new List<IcmpTraceProbe>(options.ProbesPerHop);
         string? hopAddress = null;
-
-        for (var p = 1; p <= options.ProbesPerHop; p++)
+        var handoff = options.PathpingHandoff;
+        PathpingHopTiming? timing = null;
+        if (handoff is not null)
         {
-            token.ThrowIfCancellationRequested();
-            IcmpTraceProbe row = protocol switch
+            timing = handoff.HopTimings.GetOrAdd(ttl, _ => new PathpingHopTiming());
+            timing.RecordDiscoveryStart(handoff.Clock?.Elapsed ?? TimeSpan.Zero);
+        }
+
+        try
+        {
+            for (var p = 1; p <= options.ProbesPerHop; p++)
             {
-                ProbeProtocol.Udp => await UdpProbeCoreAsync(target, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
-                ProbeProtocol.Tcp => await TcpProbeCoreAsync(target, options.TcpPort, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
-                _ => await IcmpProbeCoreAsync(target, buffer, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token, options.PathpingHandoff is not null).ConfigureAwait(false)
-            };
+                token.ThrowIfCancellationRequested();
+                IcmpTraceProbe row = protocol switch
+                {
+                    ProbeProtocol.Udp => await UdpProbeCoreAsync(target, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
+                    ProbeProtocol.Tcp => await TcpProbeCoreAsync(target, options.TcpPort, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
+                    _ => await IcmpProbeCoreAsync(target, buffer, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token, options.PathpingHandoff is not null).ConfigureAwait(false)
+                };
 
-            probes.Add(row);
-            if (hopAddress is null && !string.IsNullOrWhiteSpace(row.Address) && row.Status != IcmpEchoStatus.TimedOut)
-                hopAddress = row.Address;
+                probes.Add(row);
+                if (hopAddress is null && !string.IsNullOrWhiteSpace(row.Address) && row.Status != IcmpEchoStatus.TimedOut)
+                {
+                    hopAddress = row.Address;
+                    if (handoff is not null)
+                    {
+                        var reached = row.Status == IcmpEchoStatus.Success
+                            || string.Equals(hopAddress, target.ToString(), StringComparison.OrdinalIgnoreCase);
+                        if (options.ResolveNames)
+                            StartHopLookup(handoff, timing!, hopAddress, token);
+                        handoff.OnHopAddressFound?.Invoke(new IcmpTraceHop(ttl, hopAddress, probes.ToArray()), reached);
+                    }
+                }
 
-            if (row.Status == IcmpEchoStatus.ProtocolForbidden)
-                break;
-            if (!options.AllProbes && row.Status == IcmpEchoStatus.TimedOut && p >= 2 && hopAddress is null)
-                break;
+                if (row.Status == IcmpEchoStatus.ProtocolForbidden)
+                    break;
+                if (!options.AllProbes && row.Status == IcmpEchoStatus.TimedOut && p >= 2 && hopAddress is null)
+                    break;
+            }
+        }
+        finally
+        {
+            timing?.RecordDiscoveryEnd(handoff?.Clock?.Elapsed ?? TimeSpan.Zero);
         }
 
         string? name = null;
-        if (options.ResolveNames && hopAddress is not null)
-            name = await ResolveHopNameAsync(hopAddress, token).ConfigureAwait(false);
+        if (handoff is null)
+        {
+            if (options.ResolveNames && hopAddress is not null)
+                name = await ResolveHopNameAsync(hopAddress, token).ConfigureAwait(false);
+        }
+        else if (timing is not null)
+        {
+            name = timing.CompletedName;
+        }
 
         return new IcmpTraceHop(ttl, hopAddress, probes, name);
+    }
+
+    internal static Func<string, CancellationToken, Task<IPHostEntry>> ReverseLookup { get; set; }
+        = static (address, token) => Dns.GetHostEntryAsync(address, token);
+
+    private static void StartHopLookup(PathpingElevationHandoff handoff, PathpingHopTiming timing, string address, CancellationToken token)
+    {
+        if (timing.LookupTask is not null)
+            return;
+
+        timing.RecordLookupStart(handoff.Clock?.Elapsed ?? TimeSpan.Zero);
+        var lookupCts = CancellationTokenSource.CreateLinkedTokenSource(handoff.LookupCancellation);
+        var lookup = Task.Run(async () =>
+        {
+            try
+            {
+                var entry = await ReverseLookup(address, lookupCts.Token).ConfigureAwait(false);
+                return string.IsNullOrWhiteSpace(entry.HostName) || string.Equals(entry.HostName, address, StringComparison.OrdinalIgnoreCase)
+                    ? null
+                    : entry.HostName;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }, CancellationToken.None);
+
+        timing.LookupTask = BoundLookupAsync(handoff, timing, lookup, lookupCts);
+    }
+
+    private static async Task<string?> BoundLookupAsync(
+        PathpingElevationHandoff handoff,
+        PathpingHopTiming timing,
+        Task<string?> lookup,
+        CancellationTokenSource lookupCts)
+    {
+        string? name = null;
+        try
+        {
+            name = await lookup.WaitAsync(TimeSpan.FromMilliseconds(1500), lookupCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            name = null;
+            try { lookupCts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        finally
+        {
+            timing.RecordLookupEnd(handoff.Clock?.Elapsed ?? TimeSpan.Zero, name);
+            _ = lookup.ContinueWith(
+                _ =>
+                {
+                    try { lookupCts.Dispose(); } catch (ObjectDisposedException) { }
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
+
+        return name;
     }
 
     private static async Task<string?> ResolveHopNameAsync(string address, CancellationToken token)

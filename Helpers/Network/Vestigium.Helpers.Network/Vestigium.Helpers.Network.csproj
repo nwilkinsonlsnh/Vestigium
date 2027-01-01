@@ -5,9 +5,9 @@
     <AssemblyName>Vestigium.Helpers.Network</AssemblyName>
     <Description>Workstation inventory and protocol jobs for diagnostic hosts. Logging via Vestigium.Logging. Campaign stats via Vestigium.Helpers.Json. P95 via Analytics. Share probes via FileIo. OUI lookup is a caller URL. The embedded snapshot is a stub.</Description>
     <!-- 1.4.10 adds the common-port catalog. Forward by port, reverse by name. -->
-    <Version>2.6.0</Version>
+    <Version>2.7.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReleaseNotes>PR19 (2.6.0): Returns every path ping sample and the time spent on route discovery, sampling and the whole run, allows up to 1,000 samples per hop with fractional-millisecond intervals, and computes link loss only between hops that answer. Breaking change: PathpingHop.LinkLossPercent is now double? and is null when link loss cannot be computed. Behavior change: multiple samples per hop now require a sample interval of at least 1 ms; PR17 through 2.5.0 allowed 0. The default is now 100 samples per hop every 10 ms. Adds IcmpEchoSeries for paced, non-blocking pings to one target, with live results and a limit of 10,000 echoes per run and 1,000 echoes per second. Windows, Linux and macOS.</PackageReleaseNotes>
+    <PackageReleaseNotes>PR20 (2.7.0): Returns available TCP and UDP statistics on Linux and macOS, with nullable counters in the new NullableCounters, and reads unsupported Linux counters from the system tables. Starts path ping sampling as soon as a hop is found, looks up hop names separately with a 1.5 second limit, and returns per-hop timings and sample completion times. Windows, Linux and macOS.</PackageReleaseNotes>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;icmp;dns;share;oui;netbios;lmhosts;ports;vestigium</PackageTags>

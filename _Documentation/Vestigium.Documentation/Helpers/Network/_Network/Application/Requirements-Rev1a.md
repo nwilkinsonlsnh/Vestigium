@@ -180,6 +180,18 @@ PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80,
 
 ---
 
+## PR20 — Protocol Statistics and Pathping Sampling Start
+
+`Vestigium.Helpers.Network` 2.7.0, with `Vestigium.Helpers.Network.Elevated` 1.5.0.
+
+- TCP and UDP snapshots add `NullableCounters`. A `null` counter was not provided. The existing `long` counters stay, and a missing counter is 0 there.
+- On Linux, unsupported TCP and UDP counters are read from `/proc/net/snmp` and `/proc/net/snmp6`. One unsupported counter does not remove the snapshot.
+- On macOS, .NET provides the exposed TCP and UDP counters except TCP `ResetConnections`, which is `null`. No sysctl or `netstat -s` fallback.
+- Windows statistics values are unchanged.
+- Path ping starts sampling a hop when the first discovery probe finds its address. Remaining discovery probes and reverse DNS run separately. A reverse lookup is limited to 1,500 ms with `WaitAsync`.
+- `PathpingHop` adds `DiscoveryElapsed`, `LookupElapsed`, `SamplingStarted` and `SamplingElapsed`. `PathpingSample` adds `CompletedOffsetMs`.
+
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.

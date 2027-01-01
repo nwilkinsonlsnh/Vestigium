@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+
 namespace Vestigium.Helpers.Network;
 
 public enum ProbeProtocol
@@ -91,4 +94,16 @@ internal sealed class PathpingElevationHandoff
     public bool Required { get; set; }
     public Action<ProbeProtocol, System.Net.IPAddress>? OnProtocolSettled { get; set; }
     public Action<IcmpTraceHop, bool>? OnHopDiscovered { get; set; }
+
+    /// <summary>Called as soon as the first discovery probe of a hop finds an address.</summary>
+    public Action<IcmpTraceHop, bool>? OnHopAddressFound { get; set; }
+
+    /// <summary>The path ping run clock, so hop timings share the run start.</summary>
+    public Stopwatch? Clock { get; set; }
+
+    /// <summary>Caller cancellation and the run time limit. Ends a name lookup wait promptly.</summary>
+    public CancellationToken LookupCancellation { get; set; }
+
+    /// <summary>Per-hop timing and name lookup state for this path ping run.</summary>
+    public ConcurrentDictionary<int, PathpingHopTiming> HopTimings { get; } = new();
 }

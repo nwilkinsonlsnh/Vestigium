@@ -56,6 +56,9 @@ public sealed record PathpingSample(
 {
     [JsonIgnore]
     public bool Lost => Status != PathpingSampleStatus.Success;
+
+    /// <summary>Time from the start of the path ping run until this sample received a reply, timed out or failed.</summary>
+    public double? CompletedOffsetMs { get; init; }
 }
 
 /// <summary>Final reachability status of a path ping hop.</summary>
@@ -109,6 +112,18 @@ public sealed record PathpingHop(
     public TimeSpan? SampleSpan => SampleDetails.Count == 0
         ? null
         : TimeSpan.FromMilliseconds(SampleDetails[^1].SentOffsetMs - SampleDetails[0].SentOffsetMs);
+
+    /// <summary>Time from the start of this hop's first discovery probe until its last discovery probe finished. Does not include the name lookup.</summary>
+    public TimeSpan? DiscoveryElapsed { get; init; }
+
+    /// <summary>Time spent looking up this hop's name, or <c>null</c> when no lookup was started.</summary>
+    public TimeSpan? LookupElapsed { get; init; }
+
+    /// <summary>Time from the start of the path ping run until this hop's first sample was sent, or <c>null</c> when no sample was sent.</summary>
+    public TimeSpan? SamplingStarted { get; init; }
+
+    /// <summary>Time from this hop's first sample until its last sample finished, or <c>null</c> when no sample was sent.</summary>
+    public TimeSpan? SamplingElapsed { get; init; }
 }
 
 public sealed record PathpingResult(
