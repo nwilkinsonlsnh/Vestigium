@@ -186,14 +186,14 @@ public sealed class PR19PathpingSamplesElevationTests
         var host = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "Vestigium.Helpers.Network.Elevated.Host.csproj"));
         var manifest = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "app.manifest"));
 
-        Assert.Contains("<Version>2.9.0</Version>", net);
+        Assert.Contains("<Version>2.10.0</Version>", net);
         Assert.Contains("<Version>1.7.0</Version>", elev);
         Assert.Contains("<Version>1.7.0</Version>", host);
         Assert.Contains("version=\"1.7.0.0\"", manifest);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", net);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", elev);
-        Assert.Contains("ActiveOnly", net);
-        Assert.Contains("effective route metric", net);
+        Assert.Contains("link speeds", net);
+        Assert.Contains("CA1416", net);
         Assert.Contains("2.9.0", elev);
     }
 

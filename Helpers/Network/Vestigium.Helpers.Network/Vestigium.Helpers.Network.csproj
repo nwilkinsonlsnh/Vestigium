@@ -5,9 +5,9 @@
     <AssemblyName>Vestigium.Helpers.Network</AssemblyName>
     <Description>Workstation inventory and protocol jobs for diagnostic hosts. Logging via Vestigium.Logging. Campaign stats via Vestigium.Helpers.Json. P95 via Analytics. Share probes via FileIo. OUI lookup is a caller URL. The embedded snapshot is a stub.</Description>
     <!-- 1.4.10 adds the common-port catalog. Forward by port, reverse by name. -->
-    <Version>2.9.0</Version>
+    <Version>2.10.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReleaseNotes>PR22 (2.9.0): Adds the effective route metric, interface metric, interface status, interface addresses and on-link flag, and an ActiveOnly query option that defaults to false.</PackageReleaseNotes>
+    <PackageReleaseNotes>PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, and fixes the CA1416 compiler warning in CounterSampleEngine.cs.</PackageReleaseNotes>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;icmp;dns;share;oui;netbios;lmhosts;ports;vestigium</PackageTags>

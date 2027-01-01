@@ -466,18 +466,7 @@ internal static class NetworkInventoryEngine
         }
     }
 
-    private static long? ReadSpeed(NetworkInterface nic)
-    {
-        try
-        {
-            var speed = nic.Speed;
-            return speed > 0 ? speed : null;
-        }
-        catch (NetworkInformationException)
-        {
-            return null;
-        }
-    }
+    private static long? ReadSpeed(NetworkInterface nic) => LinkSpeedReader.Read(nic);
 
     private static int? TryGetWindowsInterfaceIndex(string nicId)
     {
