@@ -296,8 +296,8 @@ internal static class IcmpTraceEngine
                 token.ThrowIfCancellationRequested();
                 IcmpTraceProbe row = protocol switch
                 {
-                    ProbeProtocol.Udp => await UdpProbeCoreAsync(target, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
-                    ProbeProtocol.Tcp => await TcpProbeCoreAsync(target, options.TcpPort, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token).ConfigureAwait(false),
+                    ProbeProtocol.Udp => await UdpProbeCoreAsync(target, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token, discovery: true).ConfigureAwait(false),
+                    ProbeProtocol.Tcp => await TcpProbeCoreAsync(target, options.TcpPort, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token, discovery: true).ConfigureAwait(false),
                     _ => await IcmpProbeCoreAsync(target, buffer, timeoutMs, ttl, p, options.InterfaceIndex, options.SourceAddress, token, options.PathpingHandoff is not null).ConfigureAwait(false)
                 };
 
@@ -338,6 +338,21 @@ internal static class IcmpTraceEngine
         }
 
         return new IcmpTraceHop(ttl, hopAddress, probes, name);
+    }
+
+    /// <summary>Test hook that replaces UDP and TCP trace probes. <c>discovery</c> is true for route-discovery probes and false for path ping samples.</summary>
+    internal static Func<ProbeProtocol, IPAddress, int, int, int, int, bool, CancellationToken, Task<IcmpTraceProbe>>? TraceProbeHookForTests { get; set; }
+
+    internal static IDisposable UseTraceProbeHookForTests(Func<ProbeProtocol, IPAddress, int, int, int, int, bool, CancellationToken, Task<IcmpTraceProbe>> hook)
+    {
+        var previous = TraceProbeHookForTests;
+        TraceProbeHookForTests = hook;
+        return new TraceProbeHookScope(previous);
+    }
+
+    private sealed class TraceProbeHookScope(Func<ProbeProtocol, IPAddress, int, int, int, int, bool, CancellationToken, Task<IcmpTraceProbe>>? previous) : IDisposable
+    {
+        public void Dispose() => TraceProbeHookForTests = previous;
     }
 
     internal static Func<string, CancellationToken, Task<IPHostEntry>> ReverseLookup { get; set; }
@@ -446,8 +461,12 @@ internal static class IcmpTraceEngine
         int probe,
         int interfaceIndex,
         string? sourceAddress,
-        CancellationToken token)
+        CancellationToken token,
+        bool discovery = false)
     {
+        if (TraceProbeHookForTests is { } udpHook)
+            return await udpHook(ProbeProtocol.Udp, target, 0, timeoutMs, ttl, probe, discovery, token).ConfigureAwait(false);
+
         var family = target.AddressFamily;
         var port = UdpBasePort + ((ttl - 1) * 3) + (probe - 1);
         var started = Stopwatch.StartNew();
@@ -584,8 +603,12 @@ internal static class IcmpTraceEngine
         int probe,
         int interfaceIndex,
         string? sourceAddress,
-        CancellationToken token)
+        CancellationToken token,
+        bool discovery = false)
     {
+        if (TraceProbeHookForTests is { } tcpHook)
+            return await tcpHook(ProbeProtocol.Tcp, target, port, timeoutMs, ttl, probe, discovery, token).ConfigureAwait(false);
+
         var family = target.AddressFamily;
         var started = Stopwatch.StartNew();
 
