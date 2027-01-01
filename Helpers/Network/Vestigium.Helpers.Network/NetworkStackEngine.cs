@@ -9,63 +9,17 @@ namespace Vestigium.Helpers.Network;
 internal static class NetworkStackEngine
 {
     public static IReadOnlyList<NetworkConnection> GetConnections(NetworkConnectionQuery? query)
+        => GetConnections(query, platformReader: null);
+
+    internal static IReadOnlyList<NetworkConnection> GetConnections(
+        NetworkConnectionQuery? query,
+        Func<TransportProtocol?, RouteFamily, List<NetworkConnection>>? platformReader)
     {
         var q = query ?? new NetworkConnectionQuery();
-        var props = IPGlobalProperties.GetIPGlobalProperties();
-        var rows = new List<NetworkConnection>();
+        var rows = platformReader is not null ? platformReader(q.Protocol, q.Family) : ReadPlatformConnections(q.Protocol, q.Family);
+        ResolveProcessNames(rows, OperatingSystem.IsMacOS());
+        rows = OrderConnections(rows);
 
-        if (q.Protocol is null or TransportProtocol.Tcp)
-        {
-            if (!q.ListeningOnly)
-            {
-                foreach (var c in props.GetActiveTcpConnections())
-                {
-                    if (q.EstablishedOnly && c.State != TcpState.Established)
-                        continue;
-                    rows.Add(MapTcp(c));
-                }
-            }
-
-            if (!q.EstablishedOnly)
-            {
-                foreach (var ep in props.GetActiveTcpListeners())
-                    rows.Add(MapListener(TransportProtocol.Tcp, ep, "Listen"));
-            }
-        }
-
-        if (q.Protocol is null or TransportProtocol.Udp && !q.EstablishedOnly)
-        {
-            var connectedUdp = OperatingSystem.IsLinux()
-                ? NetworkLinuxTables.GetConnectedUdpEndpoints()
-                : [];
-            var connectedMap = new Dictionary<(AddressFamily, string, int), (string RemoteAddr, int RemotePort)>();
-            foreach (var cu in connectedUdp)
-                connectedMap[(cu.Family, cu.LocalAddress, cu.LocalPort)] = (cu.RemoteAddress, cu.RemotePort);
-
-            foreach (var ep in props.GetActiveUdpListeners())
-            {
-                var localAddr = ep.Address.ToString();
-                if (connectedMap.TryGetValue((ep.AddressFamily, localAddr, ep.Port), out var rem))
-                {
-                    rows.Add(new NetworkConnection(
-                        TransportProtocol.Udp,
-                        ep.AddressFamily,
-                        localAddr,
-                        ep.Port,
-                        rem.RemoteAddr,
-                        rem.RemotePort,
-                        "Listen",
-                        null,
-                        null));
-                }
-                else
-                {
-                    rows.Add(MapListener(TransportProtocol.Udp, ep, "Listen"));
-                }
-            }
-        }
-
-        EnrichOwners(rows);
         if (rows.Any(r => r.OwnerHidden))
         {
             var route = NetworkElevation.Route(NetworkOperation.GetConnections, supportedInProcess: true);
@@ -73,11 +27,196 @@ internal static class NetworkStackEngine
             {
                 var elevReq = new GetConnectionsElevationRequest(
                     q.Protocol, q.ListeningOnly, q.EstablishedOnly, q.Family, q.Port, q.ProcessId, q.ProcessName);
-                return NetworkElevation.Current!.ExecuteAsync<GetConnectionsElevationRequest, IReadOnlyList<NetworkConnection>>(
+                var elevatedRows = NetworkElevation.Current!.ExecuteAsync<GetConnectionsElevationRequest, IReadOnlyList<NetworkConnection>>(
                     NetworkOperation.GetConnections, elevReq, null, CancellationToken.None).GetAwaiter().GetResult();
+                return FilterConnections(elevatedRows, q);
             }
         }
+
         return FilterConnections(rows, q);
+    }
+
+    private static List<NetworkConnection> ReadPlatformConnections(TransportProtocol? protocol, RouteFamily family)
+        => NetworkPlatform.Dispatch(
+            () => NetworkWindowsTables.GetConnections(protocol, family),
+            () => NetworkLinuxTables.GetConnections(protocol, family),
+            () => NetworkMacTables.GetConnections(protocol, family),
+            () => ReadFallbackConnections(protocol, family));
+
+    private static List<NetworkConnection> ReadFallbackConnections(TransportProtocol? protocol, RouteFamily family)
+    {
+        var props = IPGlobalProperties.GetIPGlobalProperties();
+        var rows = new List<NetworkConnection>();
+
+        if (protocol is null or TransportProtocol.Tcp)
+        {
+            foreach (var c in props.GetActiveTcpConnections())
+            {
+                if (!MatchesRouteFamily(c.LocalEndPoint.AddressFamily, family))
+                    continue;
+                rows.Add(new NetworkConnection(
+                    TransportProtocol.Tcp,
+                    c.LocalEndPoint.AddressFamily,
+                    c.LocalEndPoint.Address.ToString(),
+                    c.LocalEndPoint.Port,
+                    c.RemoteEndPoint.Address.ToString(),
+                    c.RemoteEndPoint.Port,
+                    c.State.ToString(),
+                    null,
+                    null)
+                {
+                    OwnerStatus = ConnectionOwnerStatus.Unknown,
+                    OwnerHidden = false
+                });
+            }
+
+            foreach (var ep in props.GetActiveTcpListeners())
+            {
+                if (!MatchesRouteFamily(ep.AddressFamily, family))
+                    continue;
+                rows.Add(new NetworkConnection(
+                    TransportProtocol.Tcp,
+                    ep.AddressFamily,
+                    ep.Address.ToString(),
+                    ep.Port,
+                    null,
+                    null,
+                    nameof(TcpState.Listen),
+                    null,
+                    null)
+                {
+                    OwnerStatus = ConnectionOwnerStatus.Unknown,
+                    OwnerHidden = false
+                });
+            }
+        }
+
+        if (protocol is null or TransportProtocol.Udp)
+        {
+            foreach (var ep in props.GetActiveUdpListeners())
+            {
+                if (!MatchesRouteFamily(ep.AddressFamily, family))
+                    continue;
+                rows.Add(new NetworkConnection(
+                    TransportProtocol.Udp,
+                    ep.AddressFamily,
+                    ep.Address.ToString(),
+                    ep.Port,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null)
+                {
+                    OwnerStatus = ConnectionOwnerStatus.Unknown,
+                    OwnerHidden = false
+                });
+            }
+        }
+
+        return rows;
+    }
+
+    private static bool MatchesRouteFamily(AddressFamily addressFamily, RouteFamily filter)
+        => filter switch
+        {
+            RouteFamily.Pv4 => addressFamily == AddressFamily.InterNetwork,
+            RouteFamily.Pv6 => addressFamily == AddressFamily.InterNetworkV6,
+            _ => true
+        };
+
+    internal static List<NetworkConnection> OrderConnections(IReadOnlyList<NetworkConnection> rows)
+    {
+        var tcpOtherV4 = new List<NetworkConnection>();
+        var tcpOtherV6 = new List<NetworkConnection>();
+        var tcpListenV4 = new List<NetworkConnection>();
+        var tcpListenV6 = new List<NetworkConnection>();
+        var udpV4 = new List<NetworkConnection>();
+        var udpV6 = new List<NetworkConnection>();
+
+        foreach (var row in rows)
+        {
+            var isV4 = row.Family == AddressFamily.InterNetwork;
+            if (row.Protocol == TransportProtocol.Tcp)
+            {
+                if (row.TcpConnectionState == TcpState.Listen)
+                    (isV4 ? tcpListenV4 : tcpListenV6).Add(row);
+                else
+                    (isV4 ? tcpOtherV4 : tcpOtherV6).Add(row);
+            }
+            else
+            {
+                (isV4 ? udpV4 : udpV6).Add(row);
+            }
+        }
+
+        var ordered = new List<NetworkConnection>(rows.Count);
+        ordered.AddRange(tcpOtherV4);
+        ordered.AddRange(tcpOtherV6);
+        ordered.AddRange(tcpListenV4);
+        ordered.AddRange(tcpListenV6);
+        ordered.AddRange(udpV4);
+        ordered.AddRange(udpV6);
+        return ordered;
+    }
+
+    internal static void ResolveProcessNames(
+        List<NetworkConnection> rows,
+        bool isMacOs,
+        Func<int, (string? Name, bool Exited)>? lookup = null)
+    {
+        lookup ??= LookupProcessName;
+        var cache = new Dictionary<int, (string? Name, bool Exited)>();
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row.ProcessId is not { } pid || pid <= 0)
+                continue;
+
+            if (!cache.TryGetValue(pid, out var info))
+            {
+                info = lookup(pid);
+                cache[pid] = info;
+            }
+
+            var name = string.IsNullOrEmpty(info.Name) ? null : info.Name;
+            if (isMacOs && name is null && !info.Exited)
+            {
+                rows[i] = row with
+                {
+                    ProcessName = null,
+                    OwnerStatus = ConnectionOwnerStatus.Hidden,
+                    OwnerHidden = true
+                };
+            }
+            else
+            {
+                rows[i] = row with
+                {
+                    ProcessName = name,
+                    OwnerStatus = ConnectionOwnerStatus.Identified,
+                    OwnerHidden = false
+                };
+            }
+        }
+    }
+
+    private static (string? Name, bool Exited) LookupProcessName(int pid)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            return (proc.ProcessName, false);
+        }
+        catch (ArgumentException)
+        {
+            return (null, true);
+        }
+        catch (Exception)
+        {
+            return (null, false);
+        }
     }
 
     internal static IReadOnlyList<NetworkConnection> FilterConnections(
@@ -89,9 +228,13 @@ internal static class NetworkStackEngine
         if (q.Protocol is { } proto)
             filtered = filtered.Where(r => r.Protocol == proto);
         if (q.ListeningOnly)
-            filtered = filtered.Where(r => string.Equals(r.State, "Listen", StringComparison.OrdinalIgnoreCase));
+        {
+            filtered = filtered.Where(r =>
+                (r.Protocol == TransportProtocol.Tcp && r.TcpConnectionState == TcpState.Listen) ||
+                (r.Protocol == TransportProtocol.Udp && r.RemoteAddress is null && r.RemotePort is null));
+        }
         if (q.EstablishedOnly)
-            filtered = filtered.Where(r => string.Equals(r.State, "Established", StringComparison.OrdinalIgnoreCase));
+            filtered = filtered.Where(r => r.Protocol == TransportProtocol.Tcp && r.TcpConnectionState == TcpState.Established);
         if (q.Family == RouteFamily.Pv4)
             filtered = filtered.Where(r => r.Family == AddressFamily.InterNetwork);
         else if (q.Family == RouteFamily.Pv6)
@@ -257,30 +400,6 @@ internal static class NetworkStackEngine
 
         return filtered.ToList();
     }
-
-    private static NetworkConnection MapTcp(TcpConnectionInformation c)
-        => new(
-            TransportProtocol.Tcp,
-            c.LocalEndPoint.AddressFamily,
-            c.LocalEndPoint.Address.ToString(),
-            c.LocalEndPoint.Port,
-            c.RemoteEndPoint.Address.ToString(),
-            c.RemoteEndPoint.Port,
-            c.State.ToString(),
-            null,
-            null);
-
-    private static NetworkConnection MapListener(TransportProtocol protocol, IPEndPoint ep, string state)
-        => new(
-            protocol,
-            ep.AddressFamily,
-            ep.Address.ToString(),
-            ep.Port,
-            null,
-            null,
-            state,
-            null,
-            null);
 
     private static TcpStatisticsSnapshot WithWindowsCounters(TcpStatisticsSnapshot snapshot)
         => snapshot with
@@ -473,73 +592,4 @@ internal static class NetworkStackEngine
             s.DestinationUnreachableMessagesReceived + s.DestinationUnreachableMessagesSent,
             s.TimeExceededMessagesReceived + s.TimeExceededMessagesSent);
 
-    private static void EnrichOwners(List<NetworkConnection> rows)
-    {
-        IReadOnlyDictionary<ConnectionOwnerKey, ConnectionOwnerInfo>? map = null;
-        try
-        {
-            map = NetworkPlatform.Dispatch(
-                static () => NetworkWindowsTables.GetConnectionOwners(),
-                static () => NetworkLinuxTables.GetConnectionOwners(),
-                static () => NetworkMacTables.GetConnectionOwners(),
-                static () => (IReadOnlyDictionary<ConnectionOwnerKey, ConnectionOwnerInfo>)new Dictionary<ConnectionOwnerKey, ConnectionOwnerInfo>());
-        }
-        catch (Exception)
-        {
-            return;
-        }
-
-        if (map is null || map.Count == 0)
-            return;
-
-        // Build secondary port-only lookup for wildcard/dual-stack fallback.
-        var byPort = new Dictionary<(TransportProtocol, AddressFamily, int, int), ConnectionOwnerInfo>();
-        foreach (var kv in map)
-            byPort.TryAdd((kv.Key.Protocol, kv.Key.Family, kv.Key.LocalPort, kv.Key.RemotePort), kv.Value);
-
-        var nameCache = new Dictionary<int, string?>();
-
-        for (var i = 0; i < rows.Count; i++)
-        {
-            var row = rows[i];
-            var anyAddr = row.Family == AddressFamily.InterNetworkV6 ? "::" : "0.0.0.0";
-            var key = new ConnectionOwnerKey(
-                row.Protocol,
-                row.Family,
-                row.LocalAddress,
-                row.LocalPort,
-                row.RemoteAddress ?? anyAddr,
-                row.RemotePort ?? 0);
-
-            if (!map.TryGetValue(key, out var info))
-            {
-                if (!byPort.TryGetValue((row.Protocol, row.Family, row.LocalPort, row.RemotePort ?? 0), out info))
-                    continue;
-            }
-
-            if (info.ProcessId is { } pid and > 0)
-            {
-                if (!nameCache.TryGetValue(pid, out var name))
-                {
-                    try
-                    {
-                        using var proc = Process.GetProcessById(pid);
-                        name = proc.ProcessName;
-                    }
-                    catch (Exception)
-                    {
-                        name = null;
-                    }
-                    nameCache[pid] = name;
-                }
-
-                var hidden = info.Hidden || (OperatingSystem.IsMacOS() && string.IsNullOrEmpty(name));
-                rows[i] = row with { ProcessId = pid, ProcessName = name, OwnerHidden = hidden };
-            }
-            else if (info.Hidden)
-            {
-                rows[i] = row with { OwnerHidden = true };
-            }
-        }
-    }
 }

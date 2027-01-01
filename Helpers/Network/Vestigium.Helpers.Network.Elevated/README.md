@@ -1,6 +1,6 @@
 # Vestigium.Helpers.Network.Elevated
 
-Cross-platform elevated network helper for `Vestigium.Helpers.Network` (1.5.0, depends on `Vestigium.Helpers.Network` 2.7.0; pair 2.7.0 with 1.5.0).
+Cross-platform elevated network helper for `Vestigium.Helpers.Network` (1.6.0, depends on `Vestigium.Helpers.Network` 2.8.0; pair 2.8.0 with 1.6.0). Administrator rights do not add Windows UDP remote endpoints or owners to connections that have none.
 
 Runs only the fixed allow-list of privileged network operations in a short-lived elevated helper process (`Vestigium.Helpers.Network.Elevated.Host`) while keeping the host application unprivileged.
 

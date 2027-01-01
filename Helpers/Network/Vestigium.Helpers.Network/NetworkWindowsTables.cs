@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Management;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -15,37 +16,237 @@ internal static class NetworkWindowsTables
     private const int UdpTableOwnerPid = 1;
     private const int ForwardRow2Size = 104;
     private const int NetRow2Size = 88;
+    private const uint ErrorSuccess = 0;
+    private const uint ErrorNotSupported = 50;
+    private const uint ErrorInsufficientBuffer = 122;
+    private const uint ErrorNoData = 232;
+    private const int MaxTableReadAttempts = 5;
 
-    public static IReadOnlyDictionary<(TransportProtocol, int, int), int> GetOwnerPids()
+    internal delegate uint WindowsTableQuery(nint buffer, ref int size);
+
+    public static List<NetworkConnection> GetConnections(TransportProtocol? protocol, RouteFamily family)
     {
-        var map = new Dictionary<(TransportProtocol, int, int), int>();
-        foreach (var kv in GetConnectionOwners())
+        var rows = new List<NetworkConnection>();
+        if (!OperatingSystem.IsWindows())
+            return rows;
+
+        var wantTcp = protocol is null or TransportProtocol.Tcp;
+        var wantUdp = protocol is null or TransportProtocol.Udp;
+        var wantV4 = family is RouteFamily.All or RouteFamily.Pv4;
+        var wantV6 = (family is RouteFamily.All or RouteFamily.Pv6) && Socket.OSSupportsIPv6;
+
+        if (wantTcp)
         {
-            if (kv.Value.ProcessId is { } pid and > 0)
-                map[(kv.Key.Protocol, kv.Key.LocalPort, kv.Key.RemotePort)] = pid;
+            if (wantV4)
+            {
+                var buf = ReadTableBuffer(static (nint b, ref int s) => GetExtendedTcpTable(b, ref s, false, AfInet, TcpTableOwnerPidAll, 0), allowNotSupported: false);
+                if (buf is not null)
+                    rows.AddRange(ParseTcpV4Table(buf));
+            }
+
+            if (wantV6)
+            {
+                var buf = ReadTableBuffer(static (nint b, ref int s) => GetExtendedTcpTable(b, ref s, false, AfInet6, TcpTableOwnerPidAll, 0), allowNotSupported: true);
+                if (buf is not null)
+                    rows.AddRange(ParseTcpV6Table(buf));
+            }
         }
-        return map;
+
+        if (wantUdp)
+        {
+            if (wantV4)
+            {
+                var buf = ReadTableBuffer(static (nint b, ref int s) => GetExtendedUdpTable(b, ref s, false, AfInet, UdpTableOwnerPid, 0), allowNotSupported: false);
+                if (buf is not null)
+                    rows.AddRange(ParseUdpV4Table(buf));
+            }
+
+            if (wantV6)
+            {
+                var buf = ReadTableBuffer(static (nint b, ref int s) => GetExtendedUdpTable(b, ref s, false, AfInet6, UdpTableOwnerPid, 0), allowNotSupported: true);
+                if (buf is not null)
+                    rows.AddRange(ParseUdpV6Table(buf));
+            }
+        }
+
+        return rows;
     }
 
-    /// <summary>
-    /// Reads IPv4 and IPv6 TCP/UDP owner tables matched by protocol, family, addresses and ports (R-36).
-    /// </summary>
-    public static IReadOnlyDictionary<ConnectionOwnerKey, ConnectionOwnerInfo> GetConnectionOwners()
+    internal static byte[]? ReadTableBuffer(WindowsTableQuery query, bool allowNotSupported)
     {
-        var map = new Dictionary<ConnectionOwnerKey, ConnectionOwnerInfo>();
-        if (!OperatingSystem.IsWindows())
-            return map;
+        var size = 0;
+        var err = query(nint.Zero, ref size);
+        if (err == ErrorNoData)
+            return null;
+        if (err == ErrorNotSupported && allowNotSupported)
+            return null;
+        if (err == ErrorSuccess && size <= 0)
+            return null;
+        if (err != ErrorInsufficientBuffer && err != ErrorSuccess)
+            throw new NetworkInformationException((int)err);
+        if (size <= 0)
+            return null;
 
-        foreach (var (key, pid) in ReadTcpV4Owners())
-            map[key] = new ConnectionOwnerInfo(pid > 0 ? pid : null, false);
-        foreach (var (key, pid) in ReadTcpV6Owners())
-            map[key] = new ConnectionOwnerInfo(pid > 0 ? pid : null, false);
-        foreach (var (key, pid) in ReadUdpV4Owners())
-            map[key] = new ConnectionOwnerInfo(pid > 0 ? pid : null, false);
-        foreach (var (key, pid) in ReadUdpV6Owners())
-            map[key] = new ConnectionOwnerInfo(pid > 0 ? pid : null, false);
+        for (var attempt = 0; attempt < MaxTableReadAttempts; attempt++)
+        {
+            var buffer = Marshal.AllocHGlobal(size);
+            try
+            {
+                err = query(buffer, ref size);
+                if (err == ErrorSuccess)
+                {
+                    if (size <= 0)
+                        return null;
+                    var managed = new byte[size];
+                    Marshal.Copy(buffer, managed, 0, size);
+                    return managed;
+                }
 
-        return map;
+                if (err == ErrorNoData)
+                    return null;
+                if (err == ErrorNotSupported && allowNotSupported)
+                    return null;
+                if (err != ErrorInsufficientBuffer || size <= 0)
+                    throw new NetworkInformationException((int)err);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
+        }
+
+        throw new NetworkInformationException((int)ErrorInsufficientBuffer);
+    }
+
+    internal static TcpState MapWindowsTcpState(int state) => state switch
+    {
+        1 => TcpState.Closed,
+        2 => TcpState.Listen,
+        3 => TcpState.SynSent,
+        4 => TcpState.SynReceived,
+        5 => TcpState.Established,
+        6 => TcpState.FinWait1,
+        7 => TcpState.FinWait2,
+        8 => TcpState.CloseWait,
+        9 => TcpState.Closing,
+        10 => TcpState.LastAck,
+        11 => TcpState.TimeWait,
+        12 => TcpState.DeleteTcb,
+        _ => TcpState.Unknown
+    };
+
+    internal static List<NetworkConnection> ParseTcpV4Table(ReadOnlySpan<byte> data)
+    {
+        const int rowSize = 24;
+        var count = ValidateTableHeader(data, rowSize, "Windows TCP IPv4");
+        var rows = new List<NetworkConnection>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var offset = 4 + i * rowSize;
+            var tcpState = MapWindowsTcpState(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset, 4)));
+            var localAddr = new IPAddress(data.Slice(offset + 4, 4)).ToString();
+            var localPort = PortFromNetwork(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 8, 4)));
+            var isListen = tcpState == TcpState.Listen;
+            var remoteAddr = isListen ? null : new IPAddress(data.Slice(offset + 12, 4)).ToString();
+            int? remotePort = isListen ? null : PortFromNetwork(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 16, 4)));
+            var pid = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 20, 4));
+            rows.Add(CreateWindowsRow(TransportProtocol.Tcp, AddressFamily.InterNetwork, localAddr, localPort, remoteAddr, remotePort, tcpState.ToString(), pid));
+        }
+        return rows;
+    }
+
+    internal static List<NetworkConnection> ParseTcpV6Table(ReadOnlySpan<byte> data)
+    {
+        const int rowSize = 56;
+        var count = ValidateTableHeader(data, rowSize, "Windows TCP IPv6");
+        var rows = new List<NetworkConnection>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var offset = 4 + i * rowSize;
+            var localScope = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(offset + 16, 4));
+            var localAddr = FormatIpv6(data.Slice(offset, 16), localScope);
+            var localPort = PortFromNetwork(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 20, 4)));
+            var tcpState = MapWindowsTcpState(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 48, 4)));
+            var isListen = tcpState == TcpState.Listen;
+            var remoteScope = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(offset + 40, 4));
+            var remoteAddr = isListen ? null : FormatIpv6(data.Slice(offset + 24, 16), remoteScope);
+            int? remotePort = isListen ? null : PortFromNetwork(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 44, 4)));
+            var pid = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 52, 4));
+            rows.Add(CreateWindowsRow(TransportProtocol.Tcp, AddressFamily.InterNetworkV6, localAddr, localPort, remoteAddr, remotePort, tcpState.ToString(), pid));
+        }
+        return rows;
+    }
+
+    internal static List<NetworkConnection> ParseUdpV4Table(ReadOnlySpan<byte> data)
+    {
+        const int rowSize = 12;
+        var count = ValidateTableHeader(data, rowSize, "Windows UDP IPv4");
+        var rows = new List<NetworkConnection>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var offset = 4 + i * rowSize;
+            var localAddr = new IPAddress(data.Slice(offset, 4)).ToString();
+            var localPort = PortFromNetwork(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 4, 4)));
+            var pid = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 8, 4));
+            rows.Add(CreateWindowsRow(TransportProtocol.Udp, AddressFamily.InterNetwork, localAddr, localPort, null, null, null, pid));
+        }
+        return rows;
+    }
+
+    internal static List<NetworkConnection> ParseUdpV6Table(ReadOnlySpan<byte> data)
+    {
+        const int rowSize = 28;
+        var count = ValidateTableHeader(data, rowSize, "Windows UDP IPv6");
+        var rows = new List<NetworkConnection>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var offset = 4 + i * rowSize;
+            var localScope = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(offset + 16, 4));
+            var localAddr = FormatIpv6(data.Slice(offset, 16), localScope);
+            var localPort = PortFromNetwork(BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 20, 4)));
+            var pid = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(offset + 24, 4));
+            rows.Add(CreateWindowsRow(TransportProtocol.Udp, AddressFamily.InterNetworkV6, localAddr, localPort, null, null, null, pid));
+        }
+        return rows;
+    }
+
+    private static int ValidateTableHeader(ReadOnlySpan<byte> data, int rowSize, string label)
+    {
+        if (data.Length < 4)
+            throw new InvalidDataException($"Truncated {label} table buffer.");
+        var count = BinaryPrimitives.ReadInt32LittleEndian(data[..4]);
+        if (count < 0 || 4L + (long)count * rowSize > data.Length)
+            throw new InvalidDataException($"Truncated {label} table buffer: expected {count} rows.");
+        return count;
+    }
+
+    private static string FormatIpv6(ReadOnlySpan<byte> bytes, uint scopeId)
+        => scopeId > 0 ? new IPAddress(bytes, scopeId).ToString() : new IPAddress(bytes).ToString();
+
+    private static NetworkConnection CreateWindowsRow(
+        TransportProtocol protocol,
+        AddressFamily family,
+        string localAddress,
+        int localPort,
+        string? remoteAddress,
+        int? remotePort,
+        string? state,
+        int pid)
+    {
+        if (pid > 0)
+        {
+            return new NetworkConnection(protocol, family, localAddress, localPort, remoteAddress, remotePort, state, pid, null)
+            {
+                OwnerStatus = ConnectionOwnerStatus.Identified,
+                OwnerHidden = false
+            };
+        }
+
+        return new NetworkConnection(protocol, family, localAddress, localPort, remoteAddress, remotePort, state, null, null)
+        {
+            OwnerStatus = ConnectionOwnerStatus.NoOwner,
+            OwnerHidden = false
+        };
     }
 
     public static IReadOnlyList<NetworkRoute> GetRoutes(RouteFamily family)
@@ -115,125 +316,6 @@ internal static class NetworkWindowsTables
         finally
         {
             FreeMibTable(table);
-        }
-    }
-
-    private static IEnumerable<(ConnectionOwnerKey Key, int Pid)> ReadTcpV4Owners()
-    {
-        var size = 0;
-        GetExtendedTcpTable(IntPtr.Zero, ref size, true, AfInet, TcpTableOwnerPidAll, 0);
-        if (size <= 0)
-            yield break;
-        var buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            if (GetExtendedTcpTable(buffer, ref size, true, AfInet, TcpTableOwnerPidAll, 0) != 0)
-                yield break;
-            var count = Marshal.ReadInt32(buffer);
-            var offset = buffer + 4;
-            for (var i = 0; i < count; i++)
-            {
-                var localAddr = ReadIpv4(offset + 4);
-                var localPort = PortFromNetwork(Marshal.ReadInt32(offset + 8));
-                var remoteAddr = ReadIpv4(offset + 12);
-                var remotePort = PortFromNetwork(Marshal.ReadInt32(offset + 16));
-                var pid = Marshal.ReadInt32(offset + 20);
-                yield return (new ConnectionOwnerKey(TransportProtocol.Tcp, AddressFamily.InterNetwork, localAddr, localPort, remoteAddr, remotePort), pid);
-                offset += 24;
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
-    }
-
-    private static IEnumerable<(ConnectionOwnerKey Key, int Pid)> ReadTcpV6Owners()
-    {
-        var size = 0;
-        GetExtendedTcpTable(IntPtr.Zero, ref size, true, AfInet6, TcpTableOwnerPidAll, 0);
-        if (size <= 0)
-            yield break;
-        var buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            if (GetExtendedTcpTable(buffer, ref size, true, AfInet6, TcpTableOwnerPidAll, 0) != 0)
-                yield break;
-            var count = Marshal.ReadInt32(buffer);
-            var offset = buffer + 4;
-            // MIB_TCP6ROW_OWNER_PID: localAddr[16](0), localScope(16), localPort(20), remoteAddr[16](24), remoteScope(40), remotePort(44), state(48), pid(52) = 56 bytes
-            for (var i = 0; i < count; i++)
-            {
-                var localAddr = ReadIpv6(offset);
-                var localPort = PortFromNetwork(Marshal.ReadInt32(offset + 20));
-                var remoteAddr = ReadIpv6(offset + 24);
-                var remotePort = PortFromNetwork(Marshal.ReadInt32(offset + 44));
-                var pid = Marshal.ReadInt32(offset + 52);
-                yield return (new ConnectionOwnerKey(TransportProtocol.Tcp, AddressFamily.InterNetworkV6, localAddr, localPort, remoteAddr, remotePort), pid);
-                offset += 56;
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
-    }
-
-    private static IEnumerable<(ConnectionOwnerKey Key, int Pid)> ReadUdpV4Owners()
-    {
-        var size = 0;
-        GetExtendedUdpTable(IntPtr.Zero, ref size, true, AfInet, UdpTableOwnerPid, 0);
-        if (size <= 0)
-            yield break;
-        var buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            if (GetExtendedUdpTable(buffer, ref size, true, AfInet, UdpTableOwnerPid, 0) != 0)
-                yield break;
-            var count = Marshal.ReadInt32(buffer);
-            var offset = buffer + 4;
-            // MIB_UDPROW_OWNER_PID: dwLocalAddr(0), dwLocalPort(4), dwOwningPid(8) = 12 bytes
-            for (var i = 0; i < count; i++)
-            {
-                var localAddr = ReadIpv4(offset);
-                var localPort = PortFromNetwork(Marshal.ReadInt32(offset + 4));
-                var pid = Marshal.ReadInt32(offset + 8);
-                yield return (new ConnectionOwnerKey(TransportProtocol.Udp, AddressFamily.InterNetwork, localAddr, localPort, "0.0.0.0", 0), pid);
-                offset += 12;
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
-        }
-    }
-
-    private static IEnumerable<(ConnectionOwnerKey Key, int Pid)> ReadUdpV6Owners()
-    {
-        var size = 0;
-        GetExtendedUdpTable(IntPtr.Zero, ref size, true, AfInet6, UdpTableOwnerPid, 0);
-        if (size <= 0)
-            yield break;
-        var buffer = Marshal.AllocHGlobal(size);
-        try
-        {
-            if (GetExtendedUdpTable(buffer, ref size, true, AfInet6, UdpTableOwnerPid, 0) != 0)
-                yield break;
-            var count = Marshal.ReadInt32(buffer);
-            var offset = buffer + 4;
-            // MIB_UDP6ROW_OWNER_PID: localAddr[16](0), localScope(16), localPort(20), pid(24) = 28 bytes
-            for (var i = 0; i < count; i++)
-            {
-                var localAddr = ReadIpv6(offset);
-                var localPort = PortFromNetwork(Marshal.ReadInt32(offset + 20));
-                var pid = Marshal.ReadInt32(offset + 24);
-                yield return (new ConnectionOwnerKey(TransportProtocol.Udp, AddressFamily.InterNetworkV6, localAddr, localPort, "::", 0), pid);
-                offset += 28;
-            }
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(buffer);
         }
     }
 

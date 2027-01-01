@@ -42,6 +42,17 @@ public sealed class NetworkStackTests
     public void ListeningOnly_filters_listen_rows()
     {
         var rows = NetworkHelper.GetConnections(new NetworkConnectionQuery(ListeningOnly: true));
-        Assert.All(rows, r => Assert.Equal("Listen", r.State, StringComparer.OrdinalIgnoreCase));
+        Assert.All(rows, r =>
+        {
+            if (r.Protocol == TransportProtocol.Tcp)
+                Assert.Equal(System.Net.NetworkInformation.TcpState.Listen, r.TcpConnectionState);
+            else
+            {
+                Assert.Null(r.State);
+                Assert.Null(r.TcpConnectionState);
+                Assert.Null(r.RemoteAddress);
+                Assert.Null(r.RemotePort);
+            }
+        });
     }
 }

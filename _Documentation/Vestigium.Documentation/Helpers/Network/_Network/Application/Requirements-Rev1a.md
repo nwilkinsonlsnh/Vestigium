@@ -193,6 +193,18 @@ PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80,
 - `PathpingHop` adds `DiscoveryElapsed`, `LookupElapsed`, `SamplingStarted` and `SamplingElapsed`. `PathpingSample` adds `CompletedOffsetMs`.
 
 
+---
+
+## PR21 — Connection Owners and UDP States
+
+`Vestigium.Helpers.Network` 2.8.0, with `Vestigium.Helpers.Network.Elevated` 1.6.0.
+
+- `GetConnections` reads each row directly from Windows (`GetExtendedTcpTable` / `GetExtendedUdpTable`), Linux (`/proc/net/{tcp,tcp6,udp,udp6}` with per-socket inode lookup), and macOS (`sysctl net.inet.{tcp,udp}.pcblist_n` with narrow `libproc` enrichment/fallback), preserving repeated system rows and each row's own owner.
+- UDP rows return `State = null` and `TcpConnectionState = null`. TCP rows keep .NET state names in `State` and expose the computed `TcpConnectionState`.
+- `OwnerStatus` (`ConnectionOwnerStatus`) distinguishes `Identified`, `NoOwner` (Windows PID 0, Linux inode 0, macOS TimeWait/Closed with no PID), `Hidden`, and `Unknown`. No-owner rows never set `OwnerHidden` or trigger elevation.
+- `ListeningOnly` returns TCP listening rows and UDP rows with no remote endpoint; combine with `Protocol = TransportProtocol.Tcp` for TCP only.
+- Connected UDP remote endpoints are populated on Linux and macOS; Windows leaves them `null` because its documented tables do not expose them.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -206,3 +218,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1e | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR18 (2.5.0): pipelined per-hop pathping sampling, discovery/sampling overlap, completion-order progress, raw-socket sequence gate, and event-based non-blocking Windows ICMP. |
 | 1f | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR19 (2.6.0): pathping samples, nullable link loss, hop statuses, phase timings, 1 ms minimum interval, 100/10 ms defaults, and `NetworkHelper.IcmpEchoSeries`. |
 | 1g | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR20 (2.7.0): nullable TCP and UDP counters, Linux and macOS statistics, early pathping sampling, bounded reverse DNS, and per-hop and per-sample timings. |
+| 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct per-row connection readers on Windows, Linux and macOS, duplicate preservation, empty UDP states, `TcpConnectionState`, `OwnerStatus`, and updated `ListeningOnly` filtering. |

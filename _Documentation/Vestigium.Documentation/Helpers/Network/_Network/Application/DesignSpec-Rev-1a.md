@@ -156,6 +156,18 @@ Linux reads TCP connection counters from the `Tcp` table in `/proc/net/snmp` (`P
 `PathpingHop.DiscoveryElapsed` runs from the hop's first discovery probe to the end of its last one, excluding name lookup. `LookupElapsed` is the time spent on the hop's name lookup, or `null` when none started. `SamplingStarted` is the offset from the start of the run to the hop's first sample. `SamplingElapsed` runs from that hop's first sample to the end of its last one. `PathpingSample.CompletedOffsetMs` is the offset from the start of the run until the sample replied, timed out or failed.
 
 
+---
+
+## PR21 — Connection Owners and UDP States
+
+Package 2.8.0. `NetworkStackEngine.GetConnections` dispatches directly to platform row readers:
+
+- **Windows (`NetworkWindowsTables`):** reads `GetExtendedTcpTable` (`TCP_TABLE_OWNER_PID_ALL`) and `GetExtendedUdpTable` (`UDP_TABLE_OWNER_PID`) with retry on `ERROR_INSUFFICIENT_BUFFER` (up to 5 attempts), frees native memory on every attempt, validates row counts against buffer length, formats nonzero IPv6 scope IDs to match .NET, maps PID 0 to `NoOwner`, and leaves UDP remote endpoints `null` (documented Windows limitation).
+- **Linux (`NetworkLinuxTables`):** parses `/proc/net/{tcp,tcp6,udp,udp6}` directly, scans `/proc/<pid>/fd` once per call keeping the lowest PID per shared inode, maps inode 0 to `NoOwner` and unreadable nonzero inodes to `Hidden`, maps all Linux TCP state codes including `0x0C` (`SynReceived`), and populates connected UDP remote endpoints. Missing IPv6 tables are skipped; missing IPv4 tables or malformed lines fail.
+- **macOS (`NetworkMacTables`):** parses `net.inet.{tcp,udp}.pcblist_n` into row lists, reads `XSO_TCPCB` (`t_state` at offset 36) for TCP states and UDP remote endpoints, marks TimeWait/Closed without a PID as `NoOwner`, uses `libproc` only for unambiguous single-row single-PID enrichment when sysctl succeeds, and falls back to `libproc` deduplicated by `soi_so` if sysctl fails.
+
+`NetworkConnection` adds `OwnerStatus` and the `[JsonIgnore]` computed `TcpConnectionState`. Process names are resolved per distinct positive PID after row collection. Rows are ordered: TCP non-listening, TCP listening, then UDP, with IPv4 before IPv6 in each group and native table order preserved. `FilterConnections` applies `ListeningOnly` to TCP listening rows and UDP rows with no remote endpoint, and is also reapplied to rows returned by the elevated helper.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -168,3 +180,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1d | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR17 (2.4.0): parallel pathping, ordered hop reporting, whole path ping forwarding, and the internal elevation test override. |
 | 1e | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR18 (2.5.0): pipelined pathping sampling schedule, discovery hand-off coordinator, completion progress, raw-socket sequence gate, and event-based Windows ICMP. |
 | 1f | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR19 (2.6.0): pathping samples, nullable link loss, phase timings, 1 ms flood cap, defaults, and `IcmpEchoSeriesEngine`. |
+| 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct Windows, Linux and macOS connection row readers, state mapping, owner rules, ordering, filtering and compatibility. |

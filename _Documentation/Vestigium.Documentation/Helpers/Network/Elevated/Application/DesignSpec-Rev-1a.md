@@ -58,3 +58,6 @@ Host App (unprivileged)
 
 Status includes Helpers.Network PR20 (1.5.0). The new optional path ping fields pass through the existing result and progress frames. No new elevated operation is added.
 
+## PR21
+
+`OperationDispatcher` returns `NetworkConnection` rows carrying `OwnerStatus` through the existing JSON frames. `TcpConnectionState` is computed on read (`[JsonIgnore]`). The caller reapplies `FilterConnections` to elevated results so older helpers still honor updated filters. Protocol version stays 1.
