@@ -328,13 +328,13 @@ public sealed class PR20ProtocolStatisticsCoverageTests : IDisposable
 
         // The Windows mapping still reads every counter in one call, so one unsupported counter fails the whole snapshot,
         // and GetStatistics turns that failure into a null snapshot.
-        var mapTcp = typeof(NetworkStackEngine).GetMethod("MapTcp", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var mapTcp = typeof(NetworkStackEngine).GetMethod("MapTcp", BindingFlags.NonPublic | BindingFlags.Static, [typeof(TcpStatistics)])!;
         var mapped = (TcpStatisticsSnapshot)mapTcp.Invoke(null, [new FakeTcp()])!;
         Assert.Equal(1, mapped.ConnectionsAccepted);
         var ex = Assert.Throws<TargetInvocationException>(() => mapTcp.Invoke(null, [new FakeTcp { UnsupportedAccepted = true }]));
         Assert.IsType<PlatformNotSupportedException>(ex.InnerException);
 
-        var mapUdp = typeof(NetworkStackEngine).GetMethod("MapUdp", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var mapUdp = typeof(NetworkStackEngine).GetMethod("MapUdp", BindingFlags.NonPublic | BindingFlags.Static, [typeof(UdpStatistics)])!;
         var mappedUdp = (UdpStatisticsSnapshot)mapUdp.Invoke(null, [new FakeUdp()])!;
         Assert.Equal(3, mappedUdp.IncomingDatagramsDiscarded);
         ex = Assert.Throws<TargetInvocationException>(() => mapUdp.Invoke(null, [new FakeUdp { UnsupportedDiscarded = true }]));
