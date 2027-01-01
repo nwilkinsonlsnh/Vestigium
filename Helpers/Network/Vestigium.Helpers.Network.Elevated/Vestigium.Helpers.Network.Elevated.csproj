@@ -4,10 +4,10 @@
     <RootNamespace>Vestigium.Helpers.Network.Elevated</RootNamespace>
     <AssemblyName>Vestigium.Helpers.Network.Elevated</AssemblyName>
     <Description>Cross-platform elevated network helper for Vestigium.Helpers.Network. Runs allow-listed privileged network operations in a short-lived elevated helper process over a peer-verified local channel.</Description>
-    <Version>1.6.0</Version>
+    <Version>1.7.0</Version>
     <PackageId>Vestigium.Helpers.Network.Elevated</PackageId>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReleaseNotes>PR21 (1.6.0): Runs the connection list of Vestigium.Helpers.Network 2.8.0 and returns each connection with its own owner and owner status.</PackageReleaseNotes>
+    <PackageReleaseNotes>PR22 (1.7.0): Rebuilt with Vestigium.Helpers.Network 2.9.0.</PackageReleaseNotes>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;elevated;uac;sudo;icmp;trace;dhcp;dns;vestigium</PackageTags>

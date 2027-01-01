@@ -156,13 +156,22 @@ public sealed record NetworkStackStatistics(
     public bool CombinedFamilies { get; init; }
 }
 
+public enum RouteInterfaceStatus
+{
+    Unspecified = 0,
+    Up = 1,
+    Down = 2,
+    Unknown = 3
+}
+
 public sealed record NetworkRouteQuery(
     RouteFamily Family = RouteFamily.All,
     string? Destination = null,
     int? InterfaceIndex = null,
     string? InterfaceName = null,
     string? Gateway = null,
-    bool DefaultOnly = false);
+    bool DefaultOnly = false,
+    bool ActiveOnly = false);
 
 public sealed record NetworkRoute(
     AddressFamily Family,
@@ -174,7 +183,16 @@ public sealed record NetworkRoute(
     int? InterfaceIndex,
     int Metric,
     bool IsPersistent,
-    string? Protocol);
+    string? Protocol)
+{
+    public int RouteMetric { get; init; }
+    public int? InterfaceMetric { get; init; }
+    public int? EffectiveMetric { get; init; }
+    public RouteInterfaceStatus InterfaceStatus { get; init; }
+    public string? InterfaceAddress { get; init; }
+    public IReadOnlyList<string> InterfaceAddresses { get; init; } = [];
+    public bool IsOnLink { get; init; }
+}
 
 public sealed record NetworkNeighborQuery(
     RouteFamily Family = RouteFamily.All,

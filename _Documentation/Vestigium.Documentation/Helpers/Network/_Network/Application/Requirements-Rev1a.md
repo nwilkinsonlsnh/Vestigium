@@ -206,6 +206,15 @@ PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80,
 - `ListeningOnly` returns TCP listening rows and UDP rows with no remote endpoint; combine with `Protocol = TransportProtocol.Tcp` for TCP only.
 - Connected UDP remote endpoints are populated on Linux and macOS; Windows leaves them `null` because its documented tables do not expose them.
 
+## PR22 — Route Metrics and Interface Status
+
+`Vestigium.Helpers.Network` 2.9.0, with `Vestigium.Helpers.Network.Elevated` 1.7.0.
+
+- `NetworkRoute` adds init-only `RouteMetric`, `InterfaceMetric`, `EffectiveMetric`, `InterfaceStatus` (`RouteInterfaceStatus`), `InterfaceAddress`, `InterfaceAddresses`, and `IsOnLink`. `Metric` stays unchanged and default `GetRoutes` results stay unchanged.
+- `NetworkRouteQuery` adds `ActiveOnly = false` as its last positional parameter. When true, it keeps `Up` and `Unknown` routes and excludes `Down`.
+- Windows reads `MIB_IPINTERFACE_ROW.Metric` via `GetIpInterfaceEntry` per family and interface (cached per call) and computes `EffectiveMetric = RouteMetric + InterfaceMetric`, or `null` for both if unreadable. Status comes from adapter `OperationalStatus`.
+- Linux and macOS have no separate interface metric, so `InterfaceMetric` is `null` and `EffectiveMetric` equals `RouteMetric`. Status comes from interface flags (`IFF_UP` and `IFF_RUNNING`) via `getifaddrs`; Linux netlink also honors `RTA_PREFSRC` for `InterfaceAddress` and `RTNH_F_LINKDOWN` for `Down`. macOS sets `IsOnLink` from `(rtm_flags & RTF_GATEWAY) == 0`.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -220,3 +229,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1f | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR19 (2.6.0): pathping samples, nullable link loss, hop statuses, phase timings, 1 ms minimum interval, 100/10 ms defaults, and `NetworkHelper.IcmpEchoSeries`. |
 | 1g | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR20 (2.7.0): nullable TCP and UDP counters, Linux and macOS statistics, early pathping sampling, bounded reverse DNS, and per-hop and per-sample timings. |
 | 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct per-row connection readers on Windows, Linux and macOS, duplicate preservation, empty UDP states, `TcpConnectionState`, `OwnerStatus`, and updated `ListeningOnly` filtering. |
+| 1i | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR22 (2.9.0): `RouteMetric`, `InterfaceMetric`, `EffectiveMetric`, `RouteInterfaceStatus`, `InterfaceAddress`, `InterfaceAddresses`, `IsOnLink`, and `NetworkRouteQuery.ActiveOnly`. |

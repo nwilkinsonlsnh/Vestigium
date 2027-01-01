@@ -329,6 +329,9 @@ internal static class NetworkStackEngine
         if (query.DefaultOnly)
             filtered = filtered.Where(r => r.PrefixLength == 0);
 
+        if (query.ActiveOnly)
+            filtered = filtered.Where(r => r.InterfaceStatus != RouteInterfaceStatus.Down);
+
         if (query.InterfaceIndex is { } ifIdx)
             filtered = filtered.Where(r => r.InterfaceIndex == ifIdx);
 

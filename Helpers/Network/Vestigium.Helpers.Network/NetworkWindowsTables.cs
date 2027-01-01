@@ -254,13 +254,25 @@ internal static class NetworkWindowsTables
         if (!OperatingSystem.IsWindows())
             return [];
 
-        var names = InterfaceNames();
+        var catalog = RouteInterfaceCatalog.CollectFromSystem();
+        var metricCache = new Dictionary<(ushort, int), int?>();
+        int? LookupInterfaceMetric(ushort af, int ifIndex)
+        {
+            var key = (af, ifIndex);
+            if (!metricCache.TryGetValue(key, out var val))
+            {
+                val = ReadWindowsInterfaceMetric(af, ifIndex);
+                metricCache[key] = val;
+            }
+            return val;
+        }
+
         var persistentKeys = ReadPersistentRouteKeys();
         var rows = new List<NetworkRoute>();
         if (family is RouteFamily.All or RouteFamily.Pv4)
-            rows.AddRange(ReadRoutes2(AfInet, AddressFamily.InterNetwork, names, persistentKeys));
+            rows.AddRange(ReadRoutes2(AfInet, AddressFamily.InterNetwork, catalog, LookupInterfaceMetric, persistentKeys));
         if (family is RouteFamily.All or RouteFamily.Pv6)
-            rows.AddRange(ReadRoutes2(AfInet6, AddressFamily.InterNetworkV6, names, persistentKeys));
+            rows.AddRange(ReadRoutes2(AfInet6, AddressFamily.InterNetworkV6, catalog, LookupInterfaceMetric, persistentKeys));
         return rows;
     }
 
@@ -322,7 +334,8 @@ internal static class NetworkWindowsTables
     private static IEnumerable<NetworkRoute> ReadRoutes2(
         ushort af,
         AddressFamily family,
-        IReadOnlyDictionary<int, string> names,
+        RouteInterfaceCatalog catalog,
+        Func<ushort, int, int?> interfaceMetricLookup,
         HashSet<string> persistentKeys)
     {
         if (GetIpForwardTable2(af, out var table) != 0 || table == 0)
@@ -344,17 +357,18 @@ internal static class NetworkWindowsTables
                     ? Ipv4Prefix.MaskFromPrefix(prefixLength)
                     : Ipv4Prefix.MaskFromPrefixV6(prefixLength);
                 var key = PersistentRouteKey(dest, prefixLength, gateway, ifIndex);
-                yield return new NetworkRoute(
+                var raw = new NetworkRoute(
                     family,
                     dest,
                     prefixLength,
                     mask,
                     gateway,
-                    NameOf(names, ifIndex),
+                    catalog.FindName(ifIndex),
                     ifIndex,
                     metric,
                     persistentKeys.Contains(key),
                     ProtocolName(proto));
+                yield return EnrichWindowsRoute(raw, catalog, interfaceMetricLookup(af, ifIndex));
                 row += ForwardRow2Size;
             }
         }
@@ -362,6 +376,30 @@ internal static class NetworkWindowsTables
         {
             FreeMibTable(table);
         }
+    }
+
+    internal static NetworkRoute EnrichWindowsRoute(
+        NetworkRoute route,
+        RouteInterfaceCatalog catalog,
+        int? interfaceMetric)
+    {
+        int? effective = interfaceMetric is { } im ? route.Metric + im : null;
+        return RouteInterfaceCatalog.Enrich(route, catalog, interfaceMetric, effective);
+    }
+
+    /// <summary>
+    /// Reads MIB_IPINTERFACE_ROW.Metric via GetIpInterfaceEntry.
+    /// Windows SDK netioapi.h layout (64-bit, 168 bytes):
+    /// Family at 0 (ushort), InterfaceLuid at 8 (ulong), InterfaceIndex at 16 (uint), Metric at 148 (uint).
+    /// </summary>
+    private static int? ReadWindowsInterfaceMetric(ushort af, int interfaceIndex)
+    {
+        var row = new byte[168];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(row.AsSpan(0, 2), af);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(row.AsSpan(16, 4), unchecked((uint)interfaceIndex));
+        if (GetIpInterfaceEntry(row) != 0)
+            return null;
+        return unchecked((int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(row.AsSpan(148, 4)));
     }
 
     internal static string PersistentRouteKey(string destination, int prefixLength, string gateway, int interfaceIndex)
@@ -518,6 +556,9 @@ internal static class NetworkWindowsTables
 
     [DllImport("iphlpapi.dll", SetLastError = true)]
     private static extern int GetIpForwardTable2(ushort family, out nint table);
+
+    [DllImport("iphlpapi.dll", SetLastError = true)]
+    private static extern int GetIpInterfaceEntry(byte[] row);
 
     [DllImport("iphlpapi.dll", SetLastError = true)]
     private static extern int GetIpNetTable2(ushort family, out nint table);

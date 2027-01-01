@@ -61,3 +61,7 @@ Status includes Helpers.Network PR20 (1.5.0). The new optional path ping fields 
 ## PR21
 
 `OperationDispatcher` returns `NetworkConnection` rows carrying `OwnerStatus` through the existing JSON frames. `TcpConnectionState` is computed on read (`[JsonIgnore]`). The caller reapplies `FilterConnections` to elevated results so older helpers still honor updated filters. Protocol version stays 1.
+
+## PR22
+
+Rebuilt with `Vestigium.Helpers.Network` 2.9.0. No route operation is added and protocol version stays 1. `NetworkRoute`'s additive PR22 properties serialize and deserialize cleanly with `ElevationProtocol.JsonOptions`.

@@ -168,6 +168,16 @@ Package 2.8.0. `NetworkStackEngine.GetConnections` dispatches directly to platfo
 
 `NetworkConnection` adds `OwnerStatus` and the `[JsonIgnore]` computed `TcpConnectionState`. Process names are resolved per distinct positive PID after row collection. Rows are ordered: TCP non-listening, TCP listening, then UDP, with IPv4 before IPv6 in each group and native table order preserved. `FilterConnections` applies `ListeningOnly` to TCP listening rows and UDP rows with no remote endpoint, and is also reapplied to rows returned by the elevated helper.
 
+## PR22 — Route Metrics and Interface Status
+
+Package 2.9.0. `RouteInterfaceCatalog` in `NetworkRouteInterfaceHelper.cs` collects adapter indexes, names, operational status / Unix `getifaddrs` flags (`IFF_UP | IFF_RUNNING`), and per-family unicast addresses once per `GetRoutes` call and enriches each row:
+
+- **Windows (`NetworkWindowsTables`):** calls `GetIpInterfaceEntry` (`MIB_IPINTERFACE_ROW`, 168 bytes, `Family` at 0, `InterfaceIndex` at 16, `Metric` at 148) cached per `(family, interfaceIndex)`. Sets `EffectiveMetric = RouteMetric + InterfaceMetric` (or `null` for both on failure), `InterfaceStatus` from `OperationalStatus`, and `IsOnLink` for `0.0.0.0`/`::`.
+- **Linux (`NetworkLinuxNetlink` & `NetworkLinuxTables`):** sets `InterfaceMetric = null` and `EffectiveMetric = RouteMetric`, reads `RTA_PREFSRC` (7) for `InterfaceAddress` and `RTNH_F_LINKDOWN` (0x10) for `Down` in rtnetlink, and enriches `/proc/net/route` and `/proc/net/ipv6_route` by interface name.
+- **macOS (`NetworkMacTables`):** sets `InterfaceMetric = null`, `EffectiveMetric = RouteMetric`, `InterfaceStatus` from `getifaddrs` flags, and `IsOnLink` from `(rtm_flags & RTF_GATEWAY) == 0`.
+
+`NetworkStackEngine.FilterRoutes` applies `ActiveOnly` by excluding `RouteInterfaceStatus.Down` while keeping `Up` and `Unknown`.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -181,3 +191,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1e | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR18 (2.5.0): pipelined pathping sampling schedule, discovery hand-off coordinator, completion progress, raw-socket sequence gate, and event-based Windows ICMP. |
 | 1f | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR19 (2.6.0): pathping samples, nullable link loss, phase timings, 1 ms flood cap, defaults, and `IcmpEchoSeriesEngine`. |
 | 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct Windows, Linux and macOS connection row readers, state mapping, owner rules, ordering, filtering and compatibility. |
+| 1i | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR22 (2.9.0): `RouteInterfaceCatalog`, Windows `GetIpInterfaceEntry` effective metric, Linux/macOS `getifaddrs` status, `RTA_PREFSRC`, `IsOnLink`, and `ActiveOnly`. |

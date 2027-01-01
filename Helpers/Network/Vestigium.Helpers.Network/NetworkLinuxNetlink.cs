@@ -38,7 +38,9 @@ internal static class NetworkLinuxNetlink
     private const ushort RtaOif = 4;
     private const ushort RtaGateway = 5;
     private const ushort RtaPriority = 6;
+    private const ushort RtaPrefSrc = 7;
     private const ushort RtaTable = 15;
+    private const uint RtnhFLinkDown = 0x10;
 
     // nda types for neighbors
     private const ushort NdaDst = 1;
@@ -58,28 +60,28 @@ internal static class NetworkLinuxNetlink
     // ndm flags
     private const byte NtfRouter = 0x80;
 
-    public static IReadOnlyList<NetworkRoute>? TryGetRoutes(RouteFamily family)
+    public static IReadOnlyList<NetworkRoute>? TryGetRoutes(RouteFamily family, RouteInterfaceCatalog? catalog = null)
     {
         if (!OperatingSystem.IsLinux())
             return null;
 
         try
         {
-            var names = BuildInterfaceNames();
+            catalog ??= RouteInterfaceCatalog.CollectFromSystem(RouteInterfaceCatalog.ReadUnixInterfaceFlags());
             var rows = new List<NetworkRoute>();
             if (family is RouteFamily.All or RouteFamily.Pv4)
             {
                 var dump = SendDump(RtmGetRoute, AfInet);
                 if (dump is null)
                     return null;
-                rows.AddRange(ParseRouteMessages(dump, names));
+                rows.AddRange(ParseRouteMessages(dump, catalog));
             }
             if (family is RouteFamily.All or RouteFamily.Pv6)
             {
                 var dump = SendDump(RtmGetRoute, AfInet6);
                 if (dump is null)
                     return null;
-                rows.AddRange(ParseRouteMessages(dump, names));
+                rows.AddRange(ParseRouteMessages(dump, catalog));
             }
             return rows;
         }
@@ -128,6 +130,14 @@ internal static class NetworkLinuxNetlink
         ReadOnlySpan<byte> buffer,
         IReadOnlyDictionary<int, string> names)
     {
+        var infos = names.Select(kv => new RouteInterfaceInfo(kv.Key, kv.Value, RouteInterfaceStatus.Unknown, [], []));
+        return ParseRouteMessages(buffer, new RouteInterfaceCatalog(infos));
+    }
+
+    internal static IReadOnlyList<NetworkRoute> ParseRouteMessages(
+        ReadOnlySpan<byte> buffer,
+        RouteInterfaceCatalog catalog)
+    {
         var routes = new List<NetworkRoute>();
         var offset = 0;
 
@@ -151,12 +161,14 @@ internal static class NetworkLinuxNetlink
                 var dstLen = rt[1];
                 uint table = rt[4];
                 var rtmProtocol = rt[5];
+                var rtmFlags = BinaryPrimitives.ReadUInt32LittleEndian(rt.Slice(8, 4));
 
                 if (rtmFamily is AfInet or AfInet6)
                 {
                     var fam = rtmFamily == AfInet6 ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork;
                     string? dst = null;
                     string? gw = null;
+                    string? prefSrc = null;
                     int? oif = null;
                     int metric = 0;
 
@@ -176,6 +188,9 @@ internal static class NetworkLinuxNetlink
                                 break;
                             case RtaGateway when (fam == AddressFamily.InterNetwork && val.Length == 4) || (fam == AddressFamily.InterNetworkV6 && val.Length == 16):
                                 gw = new IPAddress(val).ToString();
+                                break;
+                            case RtaPrefSrc when (fam == AddressFamily.InterNetwork && val.Length == 4) || (fam == AddressFamily.InterNetworkV6 && val.Length == 16):
+                                prefSrc = new IPAddress(val).ToString();
                                 break;
                             case RtaOif when val.Length >= 4:
                                 oif = BinaryPrimitives.ReadInt32LittleEndian(val);
@@ -200,19 +215,30 @@ internal static class NetworkLinuxNetlink
                             : Ipv4Prefix.MaskFromPrefixV6(dstLen);
                         var proto = MapLinuxRouteProtocol(rtmProtocol);
                         var isPersistent = string.Equals(proto, "static", StringComparison.Ordinal);
-                        string? ifName = oif is { } idx && names.TryGetValue(idx, out var n) ? n : null;
+                        var oifVal = oif is > 0 ? oif : null;
+                        var ifName = catalog.FindName(oifVal);
+                        RouteInterfaceStatus? statusOverride = (rtmFlags & RtnhFLinkDown) != 0
+                            ? RouteInterfaceStatus.Down
+                            : null;
 
-                        routes.Add(new NetworkRoute(
+                        var raw = new NetworkRoute(
                             fam,
                             dst,
                             dstLen,
                             mask,
                             gw,
                             ifName,
-                            oif is > 0 ? oif : null,
+                            oifVal,
                             metric,
                             isPersistent,
-                            proto));
+                            proto);
+                        routes.Add(RouteInterfaceCatalog.Enrich(
+                            raw,
+                            catalog,
+                            interfaceMetric: null,
+                            effectiveMetric: metric,
+                            preferredSource: prefSrc,
+                            statusOverride: statusOverride));
                     }
                 }
             }
