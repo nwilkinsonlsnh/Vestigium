@@ -228,20 +228,27 @@ public sealed class PR19IcmpEchoSeriesTests : IDisposable
     public async Task PR19_U28_Ten_thousand_echoes_cap_and_rate_window()
     {
         var sendTimestamps = new ConcurrentQueue<long>();
+        var previousSlotHook = NetworkTestHooks.EchoSeriesSendSlot;
+        NetworkTestHooks.EchoSeriesSendSlot = ts => sendTimestamps.Enqueue(ts);
         var fake = new SeriesFakeTransport((req, ct) =>
-        {
-            sendTimestamps.Enqueue(Stopwatch.GetTimestamp());
-            return Task.FromResult(new IcmpProbeReply(IcmpEchoStatus.Success, req.Destination.ToString(), 1, 1.0, 64, false, false, false, null));
-        });
+            Task.FromResult(new IcmpProbeReply(IcmpEchoStatus.Success, req.Destination.ToString(), 1, 1.0, 64, false, false, false, null)));
         using var _ = IcmpTransportFactory.UseForTests(fake);
 
         var sw = Stopwatch.StartNew();
-        var res = await NetworkHelper.IcmpEchoSeries("198.51.100.1", new IcmpEchoSeriesOptions
+        IcmpEchoSeriesResult res;
+        try
+        {
+            res = await NetworkHelper.IcmpEchoSeries("198.51.100.1", new IcmpEchoSeriesOptions
         {
             Count = 10_000,
             Interval = TimeSpan.FromMilliseconds(1),
             Timeout = TimeSpan.FromSeconds(1)
-        }).RunAsync().WaitAsync(TimeSpan.FromSeconds(20));
+            }).RunAsync().WaitAsync(TimeSpan.FromSeconds(20));
+        }
+        finally
+        {
+            NetworkTestHooks.EchoSeriesSendSlot = previousSlotHook;
+        }
         sw.Stop();
 
         Assert.Equal(10_000, res.Sent);
@@ -251,7 +258,9 @@ public sealed class PR19IcmpEchoSeriesTests : IDisposable
         Assert.Equal(10_000, res.Echos[^1].Sequence);
         Assert.True(sw.Elapsed < TimeSpan.FromSeconds(16), $"10,000 echoes took {sw.Elapsed}");
 
-        // Check sliding 1-second window never exceeds 1,000 sends
+        // Check the limiter's slot times: echo k + 1,000 is at least 1 s after echo k (PR19 R-45).
+        // Transport-entry times are later than the slot and can bunch when a continuation is delayed.
+        Assert.Equal(10_000, sendTimestamps.Count);
         var ts = sendTimestamps.OrderBy(x => x).ToArray();
         var oneSecTicks = Stopwatch.Frequency;
         for (var i = 1000; i < ts.Length; i++)

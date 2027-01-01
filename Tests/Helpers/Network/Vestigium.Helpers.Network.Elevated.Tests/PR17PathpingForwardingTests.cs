@@ -126,7 +126,10 @@ public sealed class PR17PathpingForwardingTests
         var walk = progress.OfType<IcmpTraceHop>().Select(h => h.Ttl).ToArray();
         var samples = progress.OfType<PathpingHop>().Select(h => h.Ttl).ToArray();
         Assert.Equal(walk.OrderBy(t => t), walk);
-        Assert.Equal(samples.OrderBy(t => t), samples);
+        // The helper sends PathpingHop frames when each hop finishes, so sample frames are in completion order, not hop order.
+        Assert.NotEmpty(samples);
+        Assert.Equal(samples.Length, samples.Distinct().Count());
+        Assert.All(samples, ttl => Assert.InRange(ttl, 1, 2));
     }
 
     [Fact]

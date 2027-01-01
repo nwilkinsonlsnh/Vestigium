@@ -1,4 +1,4 @@
-# PR23c — Unknown Link Speed, Progress Race and CA1416 — Documentation
+# PR23c — Unknown Link Speed, Progress Race, CA1416 and Intermittent Failures — Documentation
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR23-DOC
@@ -33,7 +33,7 @@ The Elevated living documents and README do not need a version change because El
 
 Only the `Vestigium.Helpers.Network` project file gets new `PackageReleaseNotes`:
 
-- `Vestigium.Helpers.Network` 2.10.0: PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, and fixes the CA1416 compiler warning in CounterSampleEngine.cs.
+- `Vestigium.Helpers.Network` 2.10.0: PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, fixes the CA1416 compiler warning in CounterSampleEngine.cs, and fixes four intermittent test failures: elevated pathping sample order, Linux route fixture isolation, the echo-series rate-window check, and shared logger event 14515.
 
 The Elevated `PushRelease/Active` folder keeps its `Placeholder.md`.
 
@@ -60,3 +60,4 @@ The `Vestigium.Helpers.Network` entry on `index.html` of `nwilkinsonlsnh/Vestigi
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
 | 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |
+| 3 | 1 Jan 2027 | Nathaniel Wilkinson | Added the four intermittent failures fixed before publishing. |

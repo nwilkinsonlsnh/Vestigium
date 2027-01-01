@@ -154,7 +154,7 @@ Spawn CLI tools. Install cron/schtasks/systemd. HTTP reachability client beyond 
 | PR20 | TCP and UDP statistics per counter (`NullableCounters`), Linux fallback to `/proc/net/snmp` and `/proc/net/snmp6`, and macOS per-counter handling; pathping sampling starts when the first discovery probe finds an address, reverse DNS runs separately with a 1,500 ms limit, and per-hop and per-sample timings are recorded. `Vestigium.Helpers.Network` 2.7.0 with `Vestigium.Helpers.Network.Elevated` 1.5.0 — **completed** on 1 January 2027. PR20.08 (publishing both packages with vNugetPub) is done by the user. PR20.09–PR20.11 follow in Vestigium.Suite. |
 | PR21 | Connection rows read directly with their own owners on Windows, Linux and macOS; duplicate system rows preserved; UDP state empty; `TcpConnectionState` and `OwnerStatus`; listening filter returns TCP listening ports and UDP ports with no remote endpoint; connected UDP remote endpoints on macOS. `Vestigium.Helpers.Network` 2.8.0 with `Vestigium.Helpers.Network.Elevated` 1.6.0 — **completed** on 1 January 2027. PR21.09 (publishing both packages with vNugetPub) is done by the user. PR21.10–PR21.11 follow in Vestigium.Suite. |
 | PR22 | Route effective metric, interface metric, interface status, interface addresses and on-link flag; `ActiveOnly` keeps routes whose interface is up and defaults to false. `Vestigium.Helpers.Network` 2.9.0 with `Vestigium.Helpers.Network.Elevated` 1.7.0 — **completed** on 1 January 2027. PR22.09 (publishing both packages with vNugetPub) is done by the user. PR22.10–PR22.18 follow in Vestigium.Suite. |
-| PR23 | Unknown or unreadable adapter link speeds return `null` on Linux, Windows and macOS; adapter watch samples use `0` for an unknown speed; fixes the NetworkJob progress race (BL-003) and the CA1416 warning in `CounterSampleEngine.cs` (BL-004). `Vestigium.Helpers.Network` 2.10.0; `Vestigium.Helpers.Network.Elevated` stays 1.7.0 — **active** (implementation). |
+| PR23 | Unknown or unreadable adapter link speeds return `null` on Linux, Windows and macOS; adapter watch samples use `0` for an unknown speed; fixes the NetworkJob progress race (BL-003) and the CA1416 warning in `CounterSampleEngine.cs` (BL-004), and fixes four intermittent failures before publishing. `Vestigium.Helpers.Network` 2.10.0; `Vestigium.Helpers.Network.Elevated` stays 1.7.0 — **active** (implementation). |
 | later | Scheduler package |
 
 ---
@@ -216,7 +216,7 @@ PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80,
 - Windows reads `MIB_IPINTERFACE_ROW.Metric` via `GetIpInterfaceEntry` per family and interface (cached per call) and computes `EffectiveMetric = RouteMetric + InterfaceMetric`, or `null` for both if unreadable. Status comes from adapter `OperationalStatus`.
 - Linux and macOS have no separate interface metric, so `InterfaceMetric` is `null` and `EffectiveMetric` equals `RouteMetric`. Status comes from interface flags (`IFF_UP` and `IFF_RUNNING`) via `getifaddrs`; Linux netlink also honors `RTA_PREFSRC` for `InterfaceAddress` and `RTNH_F_LINKDOWN` for `Down`. macOS sets `IsOnLink` from `(rtm_flags & RTF_GATEWAY) == 0`.
 
-## PR23 — Unknown Link Speed, Progress Race and CA1416
+## PR23 — Unknown Link Speed, Progress Race, CA1416 and Intermittent Failures
 
 Package 2.10.0, with Vestigium.Helpers.Network.Elevated 1.7.0.
 
@@ -228,6 +228,9 @@ Package 2.10.0, with Vestigium.Helpers.Network.Elevated 1.7.0.
 - Counter samples read outgoing discards only when OperatingSystem.IsWindows() or OperatingSystem.IsLinux(), and return 0 on macOS and other systems. This removes the CA1416 compiler warning without suppressing it.
 - Each NetworkJob ProgressChanged callback receives its own NetworkProgress snapshot. A later report does not change an earlier callback argument. Callbacks are delivered on the reporting thread, one at a time, and finish before RunAsync returns. NetworkJob.Progress remains the shared latest progress object.
 - Reading link speed needs no administrator rights and starts no process. Existing public members keep their names, types and positions.
+- Elevated pathping sample progress stays in completion order. The helper does not reorder `PathpingHop` frames into hop order.
+- The internal test hook `NetworkTestHooks.ProcRoot` is local to the current asynchronous flow, so parallel tests do not replace each other's Linux table fixtures.
+- The echo-series limiter still allows at most 1,000 sends in any period shorter than 1 second. The internal slot hook is for tests and does not change the limit.
 
 ## Revision History
 
@@ -244,4 +247,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1g | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR20 (2.7.0): nullable TCP and UDP counters, Linux and macOS statistics, early pathping sampling, bounded reverse DNS, and per-hop and per-sample timings. |
 | 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct per-row connection readers on Windows, Linux and macOS, duplicate preservation, empty UDP states, `TcpConnectionState`, `OwnerStatus`, and updated `ListeningOnly` filtering. |
 | 1i | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR22 (2.9.0): `RouteMetric`, `InterfaceMetric`, `EffectiveMetric`, `RouteInterfaceStatus`, `InterfaceAddress`, `InterfaceAddresses`, `IsOnLink`, and `NetworkRouteQuery.ActiveOnly`. |
-| 1j | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR23 (2.10.0): unknown or unreadable adapter link speeds, adapter watch speeds, the NetworkJob progress race, and the CA1416 fix in CounterSampleEngine. |
+| 1j | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR23 (2.10.0): unknown or unreadable adapter link speeds, adapter watch speeds, the NetworkJob progress race, the CA1416 fix in CounterSampleEngine, and four intermittent failures fixed before publishing. |

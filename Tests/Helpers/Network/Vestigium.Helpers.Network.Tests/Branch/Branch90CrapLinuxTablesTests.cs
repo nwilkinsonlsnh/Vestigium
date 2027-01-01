@@ -22,6 +22,7 @@ public sealed class Branch90CrapLinuxTablesTests : IDisposable
     [Fact]
     public void Neighbors_routes_and_parsers()
     {
+        NetworkTestHooks.ProcRoot = _root;
         Assert.Empty(NetworkLinuxTables.GetNeighbors());
         Assert.Empty(NetworkLinuxTables.GetRoutes(RouteFamily.All));
 
