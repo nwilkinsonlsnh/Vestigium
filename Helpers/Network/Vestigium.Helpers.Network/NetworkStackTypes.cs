@@ -1,4 +1,6 @@
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Text.Json.Serialization;
 
 namespace Vestigium.Helpers.Network;
 
@@ -26,6 +28,15 @@ public sealed record NetworkConnectionQuery(
     public string? ProcessName { get; init; }
 }
 
+public enum ConnectionOwnerStatus
+{
+    Unspecified = 0,
+    Identified = 1,
+    NoOwner = 2,
+    Hidden = 3,
+    Unknown = 4
+}
+
 public sealed record NetworkConnection(
     TransportProtocol Protocol,
     AddressFamily Family,
@@ -38,6 +49,22 @@ public sealed record NetworkConnection(
     string? ProcessName)
 {
     public bool OwnerHidden { get; init; }
+    public ConnectionOwnerStatus OwnerStatus { get; init; }
+
+    [JsonIgnore]
+    public TcpState? TcpConnectionState => Protocol == TransportProtocol.Tcp ? ParseTcpState(State) : null;
+
+    private static TcpState ParseTcpState(string? state)
+    {
+        if (string.IsNullOrWhiteSpace(state))
+            return TcpState.Unknown;
+        var trimmed = state.Trim();
+        if (!char.IsAsciiLetter(trimmed[0]) || trimmed.IndexOf(',') >= 0)
+            return TcpState.Unknown;
+        return Enum.TryParse<TcpState>(trimmed, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
+            ? parsed
+            : TcpState.Unknown;
+    }
 }
 
 public sealed record TcpStatisticsSnapshot(

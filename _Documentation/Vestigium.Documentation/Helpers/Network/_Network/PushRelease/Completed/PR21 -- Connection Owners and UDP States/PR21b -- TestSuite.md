@@ -2,8 +2,9 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR21-TEST
-**Version:** 1
-**Status:** Draft
+**Version:** 2
+**Status:** Completed — 1 January 2027
+**Follow-up:** PR21.09 is done by the user; PR21.10–PR21.11 follow in Vestigium.Suite.
 **Date:** 1 January 2027
 **Companions:** `PR21 -- Requirements.md`, `PR21a -- Implementation.md`, `PR21c -- Documentation.md`
 **Projects:** `Helpers/Network/Vestigium.Helpers.Network`, `Helpers/Network/Vestigium.Helpers.Network.Elevated`, `Helpers/Network/Vestigium.Helpers.Network.Elevated.Host`, `Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Elevated.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Tests`
@@ -85,3 +86,4 @@ Remote endpoints of Windows UDP sockets, which PR21 does not return. Listing eve
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Completed the library implementation and moved PR21 to Completed. PR21.09 (publishing both packages with vNugetPub) is done by the user. PR21.10–PR21.11 follow in Vestigium.Suite. |

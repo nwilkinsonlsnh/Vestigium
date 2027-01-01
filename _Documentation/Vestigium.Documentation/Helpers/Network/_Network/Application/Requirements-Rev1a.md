@@ -152,7 +152,7 @@ Spawn CLI tools. Install cron/schtasks/systemd. HTTP reachability client beyond 
 | PR18 | Pipelined pathping sampling: samples within a hop sent on `SampleInterval` without waiting for earlier replies, sampling starts during discovery, completion-order `NetworkProgress`, raw-socket `(id, seq)` collision serialization, and event-based non-blocking Windows ICMP (`IcmpSendEcho2Ex` / `Icmp6SendEcho2`). Package 2.5.0 (with `Vestigium.Helpers.Network.Elevated` 1.3.0). |
 | PR19 | Pathping per-sample data (`SampleDetails`), 1,000 samples/hop with fractional intervals, answering-hop link loss (`LinkLossPercent` breaking change to `double?`, `NoDirectReply`, `RateLimitSuspected`), phase timings (`DiscoveryElapsed`, `SamplingElapsed`, `TotalElapsed`, `SampleSpan`), minimum 1 ms interval for multiple samples (replaces PR17 zero allowance), defaults 100 samples every 10 ms, and `NetworkHelper.IcmpEchoSeries` (paced non-blocking pings to one target, up to 10,000 echoes, >= 1 ms interval, live callbacks, timings, cancellation, `MaxDuration`). `Vestigium.Helpers.Network` 2.6.0 with `Vestigium.Helpers.Network.Elevated` 1.4.0. |
 | PR20 | TCP and UDP statistics per counter (`NullableCounters`), Linux fallback to `/proc/net/snmp` and `/proc/net/snmp6`, and macOS per-counter handling; pathping sampling starts when the first discovery probe finds an address, reverse DNS runs separately with a 1,500 ms limit, and per-hop and per-sample timings are recorded. `Vestigium.Helpers.Network` 2.7.0 with `Vestigium.Helpers.Network.Elevated` 1.5.0 — **completed** on 1 January 2027. PR20.08 (publishing both packages with vNugetPub) is done by the user. PR20.09–PR20.11 follow in Vestigium.Suite. |
-| PR21 | Connection rows read directly with their own owners on Windows, Linux and macOS; duplicate system rows preserved; UDP state empty; `TcpConnectionState` and `OwnerStatus`; listening filter returns TCP listening ports and UDP ports with no remote endpoint; connected UDP remote endpoints on macOS. Proposed `Vestigium.Helpers.Network` 2.8.0 with `Vestigium.Helpers.Network.Elevated` 1.6.0 — **active** (documentation). |
+| PR21 | Connection rows read directly with their own owners on Windows, Linux and macOS; duplicate system rows preserved; UDP state empty; `TcpConnectionState` and `OwnerStatus`; listening filter returns TCP listening ports and UDP ports with no remote endpoint; connected UDP remote endpoints on macOS. `Vestigium.Helpers.Network` 2.8.0 with `Vestigium.Helpers.Network.Elevated` 1.6.0 — **completed** on 1 January 2027. PR21.09 (publishing both packages with vNugetPub) is done by the user. PR21.10–PR21.11 follow in Vestigium.Suite. |
 | later | Scheduler package |
 
 ---
@@ -193,6 +193,18 @@ PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80,
 - `PathpingHop` adds `DiscoveryElapsed`, `LookupElapsed`, `SamplingStarted` and `SamplingElapsed`. `PathpingSample` adds `CompletedOffsetMs`.
 
 
+---
+
+## PR21 — Connection Owners and UDP States
+
+`Vestigium.Helpers.Network` 2.8.0, with `Vestigium.Helpers.Network.Elevated` 1.6.0.
+
+- `GetConnections` reads each row directly from Windows (`GetExtendedTcpTable` / `GetExtendedUdpTable`), Linux (`/proc/net/{tcp,tcp6,udp,udp6}` with per-socket inode lookup), and macOS (`sysctl net.inet.{tcp,udp}.pcblist_n` with narrow `libproc` enrichment/fallback), preserving repeated system rows and each row's own owner.
+- UDP rows return `State = null` and `TcpConnectionState = null`. TCP rows keep .NET state names in `State` and expose the computed `TcpConnectionState`.
+- `OwnerStatus` (`ConnectionOwnerStatus`) distinguishes `Identified`, `NoOwner` (Windows PID 0, Linux inode 0, macOS TimeWait/Closed with no PID), `Hidden`, and `Unknown`. No-owner rows never set `OwnerHidden` or trigger elevation.
+- `ListeningOnly` returns TCP listening rows and UDP rows with no remote endpoint; combine with `Protocol = TransportProtocol.Tcp` for TCP only.
+- Connected UDP remote endpoints are populated on Linux and macOS; Windows leaves them `null` because its documented tables do not expose them.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -206,3 +218,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1e | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR18 (2.5.0): pipelined per-hop pathping sampling, discovery/sampling overlap, completion-order progress, raw-socket sequence gate, and event-based non-blocking Windows ICMP. |
 | 1f | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR19 (2.6.0): pathping samples, nullable link loss, hop statuses, phase timings, 1 ms minimum interval, 100/10 ms defaults, and `NetworkHelper.IcmpEchoSeries`. |
 | 1g | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR20 (2.7.0): nullable TCP and UDP counters, Linux and macOS statistics, early pathping sampling, bounded reverse DNS, and per-hop and per-sample timings. |
+| 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct per-row connection readers on Windows, Linux and macOS, duplicate preservation, empty UDP states, `TcpConnectionState`, `OwnerStatus`, and updated `ListeningOnly` filtering. |

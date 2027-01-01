@@ -64,3 +64,6 @@ Only the 11 `NetworkOperation` values are accepted:
 
 `Vestigium.Helpers.Network.Elevated` 1.5.0 depends on `Vestigium.Helpers.Network` 2.7.0. The helper runs the updated path ping and returns the new optional timing fields. Older results without those fields are read as `null`. Protocol version stays 1.
 
+## PR21
+
+`Vestigium.Helpers.Network.Elevated` 1.6.0 depends on `Vestigium.Helpers.Network` 2.8.0. The helper runs the updated `GetConnections` and returns each row with its own owner, empty UDP state, and `OwnerStatus`. Protocol version stays 1.

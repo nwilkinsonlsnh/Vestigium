@@ -1,76 +1,71 @@
 using System.Globalization;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Net.Sockets;
 
 namespace Vestigium.Helpers.Network;
 
 internal static class NetworkLinuxTables
 {
-    public static IReadOnlyDictionary<(TransportProtocol, int, int), int> GetOwnerPids()
+    public static List<NetworkConnection> GetConnections(TransportProtocol? protocol, RouteFamily family)
     {
-        var map = new Dictionary<(TransportProtocol, int, int), int>();
-        foreach (var kv in GetConnectionOwners())
+        var rows = new List<NetworkConnection>();
+        var wantTcp = protocol is null or TransportProtocol.Tcp;
+        var wantUdp = protocol is null or TransportProtocol.Udp;
+        var wantV4 = family is RouteFamily.All or RouteFamily.Pv4;
+        var wantV6 = family is RouteFamily.All or RouteFamily.Pv6;
+
+        var inodeToPid = NetworkTestHooks.LinuxInodeToPid ?? ScanProcInodes();
+
+        if (wantTcp)
         {
-            if (kv.Value.ProcessId is { } pid and > 0)
-                map[(kv.Key.Protocol, kv.Key.LocalPort, kv.Key.RemotePort)] = pid;
+            if (wantV4)
+                ReadProcNetConnections("/proc/net/tcp", TransportProtocol.Tcp, AddressFamily.InterNetwork, optionalIfMissing: false, inodeToPid, rows);
+            if (wantV6)
+                ReadProcNetConnections("/proc/net/tcp6", TransportProtocol.Tcp, AddressFamily.InterNetworkV6, optionalIfMissing: true, inodeToPid, rows);
         }
-        return map;
-    }
 
-    public static IReadOnlyDictionary<ConnectionOwnerKey, ConnectionOwnerInfo> GetConnectionOwners()
-    {
-        var map = new Dictionary<ConnectionOwnerKey, ConnectionOwnerInfo>();
-        if (!OperatingSystem.IsLinux())
-            return map;
-
-        var inodeToPid = ScanProcInodes();
-
-        ReadProcNetSockets("/proc/net/tcp", TransportProtocol.Tcp, AddressFamily.InterNetwork, inodeToPid, map);
-        ReadProcNetSockets("/proc/net/tcp6", TransportProtocol.Tcp, AddressFamily.InterNetworkV6, inodeToPid, map);
-        ReadProcNetSockets("/proc/net/udp", TransportProtocol.Udp, AddressFamily.InterNetwork, inodeToPid, map);
-        ReadProcNetSockets("/proc/net/udp6", TransportProtocol.Udp, AddressFamily.InterNetworkV6, inodeToPid, map);
-
-        return map;
-    }
-
-    public static IReadOnlyList<(AddressFamily Family, string LocalAddress, int LocalPort, string RemoteAddress, int RemotePort)> GetConnectedUdpEndpoints()
-    {
-        var result = new List<(AddressFamily, string, int, string, int)>();
-        if (!OperatingSystem.IsLinux())
-            return result;
-
-        ReadConnectedUdp("/proc/net/udp", AddressFamily.InterNetwork, result);
-        ReadConnectedUdp("/proc/net/udp6", AddressFamily.InterNetworkV6, result);
-        return result;
-    }
-
-    private static void ReadConnectedUdp(
-        string procPath,
-        AddressFamily family,
-        List<(AddressFamily, string, int, string, int)> result)
-    {
-        var path = NetworkTestHooks.ProcPath(procPath);
-        if (!File.Exists(path))
-            return;
-
-        foreach (var line in File.ReadLines(path).Skip(1))
+        if (wantUdp)
         {
-            if (!TryParseProcNetLine(line, family, out var localAddr, out var localPort, out var remoteAddr, out var remotePort, out _))
-                continue;
-            if (remotePort > 0 && remoteAddr != "0.0.0.0" && remoteAddr != "::")
-                result.Add((family, localAddr, localPort, remoteAddr, remotePort));
+            if (wantV4)
+                ReadProcNetConnections("/proc/net/udp", TransportProtocol.Udp, AddressFamily.InterNetwork, optionalIfMissing: false, inodeToPid, rows);
+            if (wantV6)
+                ReadProcNetConnections("/proc/net/udp6", TransportProtocol.Udp, AddressFamily.InterNetworkV6, optionalIfMissing: true, inodeToPid, rows);
         }
+
+        return rows;
     }
+
+    internal static TcpState MapLinuxTcpState(int state) => state switch
+    {
+        0x01 => TcpState.Established,
+        0x02 => TcpState.SynSent,
+        0x03 => TcpState.SynReceived,
+        0x04 => TcpState.FinWait1,
+        0x05 => TcpState.FinWait2,
+        0x06 => TcpState.TimeWait,
+        0x07 => TcpState.Closed,
+        0x08 => TcpState.CloseWait,
+        0x09 => TcpState.LastAck,
+        0x0A => TcpState.Listen,
+        0x0B => TcpState.Closing,
+        0x0C => TcpState.SynReceived,
+        _ => TcpState.Unknown
+    };
 
     private static Dictionary<long, int> ScanProcInodes()
     {
         var map = new Dictionary<long, int>();
+        var procRoot = NetworkTestHooks.ProcPath("/proc");
+        if (!Directory.Exists(procRoot))
+            return map;
+
         try
         {
-            foreach (var dir in Directory.EnumerateDirectories("/proc"))
+            foreach (var dir in Directory.EnumerateDirectories(procRoot))
             {
                 var name = Path.GetFileName(dir);
-                if (!int.TryParse(name, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pid))
+                if (!int.TryParse(name, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pid) || pid <= 0)
                     continue;
 
                 var fdDir = Path.Combine(dir, "fd");
@@ -89,7 +84,10 @@ internal static class NetworkLinuxTables
                             {
                                 var numSpan = target.AsSpan(8, target.Length - 9);
                                 if (long.TryParse(numSpan, NumberStyles.Integer, CultureInfo.InvariantCulture, out var inode) && inode > 0)
-                                    map.TryAdd(inode, pid);
+                                {
+                                    if (!map.TryGetValue(inode, out var existing) || pid < existing)
+                                        map[inode] = pid;
+                                }
                             }
                         }
                         catch (Exception)
@@ -109,33 +107,87 @@ internal static class NetworkLinuxTables
         return map;
     }
 
-    private static void ReadProcNetSockets(
+    private static void ReadProcNetConnections(
         string procPath,
         TransportProtocol protocol,
         AddressFamily family,
-        Dictionary<long, int> inodeToPid,
-        Dictionary<ConnectionOwnerKey, ConnectionOwnerInfo> map)
+        bool optionalIfMissing,
+        IReadOnlyDictionary<long, int> inodeToPid,
+        List<NetworkConnection> rows)
     {
         var path = NetworkTestHooks.ProcPath(procPath);
         if (!File.Exists(path))
-            return;
-
-        try
         {
-            foreach (var line in File.ReadLines(path).Skip(1))
-            {
-                if (!TryParseProcNetLine(line, family, out var localAddr, out var localPort, out var remoteAddr, out var remotePort, out var inode))
-                    continue;
-
-                var key = new ConnectionOwnerKey(protocol, family, localAddr, localPort, remoteAddr, remotePort);
-                if (inode > 0 && inodeToPid.TryGetValue(inode, out var pid))
-                    map[key] = new ConnectionOwnerInfo(pid, false);
-                else
-                    map[key] = new ConnectionOwnerInfo(null, inode > 0);
-            }
+            if (optionalIfMissing)
+                return;
+            throw new FileNotFoundException($"Required Linux network table '{path}' was not found.", path);
         }
-        catch (IOException)
+
+        foreach (var line in File.ReadLines(path).Skip(1))
         {
+            if (string.IsNullOrWhiteSpace(line))
+                continue;
+
+            if (!TryParseProcNetLine(line, family, out var localAddr, out var localPort, out var remoteAddr, out var remotePort, out var stateCode, out var inode))
+                throw new FormatException($"Malformed line in Linux network table '{path}': {line}");
+
+            int? pid = null;
+            ConnectionOwnerStatus ownerStatus;
+            bool ownerHidden;
+            if (inode == 0)
+            {
+                ownerStatus = ConnectionOwnerStatus.NoOwner;
+                ownerHidden = false;
+            }
+            else if (inodeToPid.TryGetValue(inode, out var foundPid) && foundPid > 0)
+            {
+                pid = foundPid;
+                ownerStatus = ConnectionOwnerStatus.Identified;
+                ownerHidden = false;
+            }
+            else
+            {
+                ownerStatus = ConnectionOwnerStatus.Hidden;
+                ownerHidden = true;
+            }
+
+            if (protocol == TransportProtocol.Tcp)
+            {
+                var tcpState = MapLinuxTcpState(stateCode);
+                var isListen = tcpState == TcpState.Listen;
+                rows.Add(new NetworkConnection(
+                    TransportProtocol.Tcp,
+                    family,
+                    localAddr,
+                    localPort,
+                    isListen ? null : remoteAddr,
+                    isListen ? null : remotePort,
+                    tcpState.ToString(),
+                    pid,
+                    null)
+                {
+                    OwnerStatus = ownerStatus,
+                    OwnerHidden = ownerHidden
+                });
+            }
+            else
+            {
+                var hasRemote = remotePort > 0 && remoteAddr != "0.0.0.0" && remoteAddr != "::";
+                rows.Add(new NetworkConnection(
+                    TransportProtocol.Udp,
+                    family,
+                    localAddr,
+                    localPort,
+                    hasRemote ? remoteAddr : null,
+                    hasRemote ? remotePort : null,
+                    null,
+                    pid,
+                    null)
+                {
+                    OwnerStatus = ownerStatus,
+                    OwnerHidden = ownerHidden
+                });
+            }
         }
     }
 
@@ -147,11 +199,23 @@ internal static class NetworkLinuxTables
         out string remoteAddress,
         out int remotePort,
         out long inode)
+        => TryParseProcNetLine(line, family, out localAddress, out localPort, out remoteAddress, out remotePort, out _, out inode);
+
+    internal static bool TryParseProcNetLine(
+        string line,
+        AddressFamily family,
+        out string localAddress,
+        out int localPort,
+        out string remoteAddress,
+        out int remotePort,
+        out int stateCode,
+        out long inode)
     {
         localAddress = "";
         localPort = 0;
         remoteAddress = "";
         remotePort = 0;
+        stateCode = 0;
         inode = 0;
 
         var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -162,8 +226,11 @@ internal static class NetworkLinuxTables
             return false;
         if (!TryParseHexEndpoint(parts[2], family, out remoteAddress, out remotePort))
             return false;
+        if (!int.TryParse(parts[3], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out stateCode))
+            return false;
+        if (!long.TryParse(parts[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out inode) || inode < 0)
+            return false;
 
-        long.TryParse(parts[9], NumberStyles.Integer, CultureInfo.InvariantCulture, out inode);
         return true;
     }
 

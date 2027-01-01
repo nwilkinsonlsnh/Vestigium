@@ -6,7 +6,18 @@ using System.Runtime.InteropServices;
 
 namespace Vestigium.Helpers.Network;
 
-internal sealed record ConnectionOwnerKey(
+internal readonly record struct MacLibprocSocket(
+    ulong SocketHandle,
+    TransportProtocol Protocol,
+    AddressFamily Family,
+    string LocalAddress,
+    int LocalPort,
+    string RemoteAddress,
+    int RemotePort,
+    TcpState? TcpState,
+    int ProcessId);
+
+internal readonly record struct MacEndpointKey(
     TransportProtocol Protocol,
     AddressFamily Family,
     string LocalAddress,
@@ -14,12 +25,11 @@ internal sealed record ConnectionOwnerKey(
     string RemoteAddress,
     int RemotePort);
 
-internal sealed record ConnectionOwnerInfo(int? ProcessId, bool Hidden);
-
 internal static class NetworkMacTables
 {
     private const uint XsoSocket = 0x001;
     private const uint XsoInpcb = 0x010;
+    private const uint XsoTcpcb = 0x020;
     private const byte InpIpv4 = 0x01;
     private const byte InpIpv6 = 0x02;
 
@@ -41,50 +51,263 @@ internal static class NetworkMacTables
     private const int RtaNetmask = 0x4;
     private const int AfLink = 18;
 
-    public static IReadOnlyDictionary<ConnectionOwnerKey, ConnectionOwnerInfo> GetConnectionOwners()
+    public static List<NetworkConnection> GetConnections(TransportProtocol? protocol, RouteFamily family)
     {
-        var map = new Dictionary<ConnectionOwnerKey, ConnectionOwnerInfo>();
         if (!OperatingSystem.IsMacOS())
-            return map;
+            return [];
 
-        try
-        {
-            var tcpBuf = ReadSysctlByName("net.inet.tcp.pcblist_n");
-            if (tcpBuf.Length > 0)
-                ParsePcbListN(tcpBuf, TransportProtocol.Tcp, map);
-
-            var udpBuf = ReadSysctlByName("net.inet.udp.pcblist_n");
-            if (udpBuf.Length > 0)
-                ParsePcbListN(udpBuf, TransportProtocol.Udp, map);
-        }
-        catch (Exception)
-        {
-        }
-
-        // libproc fallback for any sockets owned by accessible processes (especially current process).
-        try
-        {
-            EnrichFromLibproc(map);
-        }
-        catch (Exception)
-        {
-        }
-
-        return map;
+        return GetConnectionsCore(protocol, family, ReadSysctlByName, ReadLibprocSockets);
     }
 
-    internal static void ParsePcbListN(
-        ReadOnlySpan<byte> data,
+    internal static List<NetworkConnection> GetConnectionsCore(
+        TransportProtocol? protocol,
+        RouteFamily family,
+        Func<string, byte[]?> readSysctl,
+        Func<List<MacLibprocSocket>?> readLibproc)
+    {
+        var wantTcp = protocol is null or TransportProtocol.Tcp;
+        var wantUdp = protocol is null or TransportProtocol.Udp;
+        var wantV4 = family is RouteFamily.All or RouteFamily.Pv4;
+        var wantV6 = family is RouteFamily.All or RouteFamily.Pv6;
+
+        List<MacLibprocSocket>? libprocCache = null;
+        var libprocTried = false;
+        List<MacLibprocSocket>? TryGetLibproc()
+        {
+            if (libprocTried)
+                return libprocCache;
+            libprocTried = true;
+            try
+            {
+                libprocCache = readLibproc();
+            }
+            catch (Exception)
+            {
+                libprocCache = null;
+            }
+            return libprocCache;
+        }
+
+        var rows = new List<NetworkConnection>();
+
+        if (wantTcp)
+            ReadMacProtocol(TransportProtocol.Tcp, "net.inet.tcp.pcblist_n", wantV4, wantV6, readSysctl, TryGetLibproc, rows);
+        if (wantUdp)
+            ReadMacProtocol(TransportProtocol.Udp, "net.inet.udp.pcblist_n", wantV4, wantV6, readSysctl, TryGetLibproc, rows);
+
+        return rows;
+    }
+
+    private static void ReadMacProtocol(
         TransportProtocol protocol,
-        Dictionary<ConnectionOwnerKey, ConnectionOwnerInfo> map)
+        string sysctlName,
+        bool wantV4,
+        bool wantV6,
+        Func<string, byte[]?> readSysctl,
+        Func<List<MacLibprocSocket>?> tryGetLibproc,
+        List<NetworkConnection> output)
+    {
+        List<NetworkConnection>? parsed = null;
+        try
+        {
+            var buf = readSysctl(sysctlName);
+            if (buf is not null && buf.Length > 0)
+                parsed = ParsePcbListNConnections(buf, protocol);
+        }
+        catch (Exception)
+        {
+            parsed = null;
+        }
+
+        if (parsed is not null)
+        {
+            var filtered = FilterByFamily(parsed, wantV4, wantV6);
+            if (filtered.Any(r => r.OwnerStatus == ConnectionOwnerStatus.Hidden && r.ProcessId is null))
+            {
+                var libproc = tryGetLibproc();
+                if (libproc is { Count: > 0 })
+                    EnrichUnambiguousOwners(filtered, protocol, libproc);
+            }
+            output.AddRange(filtered);
+            return;
+        }
+
+        var fallbackSockets = tryGetLibproc();
+        if (fallbackSockets is null)
+            throw new NetworkInformationException();
+
+        var byHandle = new Dictionary<ulong, MacLibprocSocket>();
+        var noHandle = new List<MacLibprocSocket>();
+        foreach (var s in fallbackSockets)
+        {
+            if (s.Protocol != protocol)
+                continue;
+            if (!MatchesFamily(s.Family, wantV4, wantV6))
+                continue;
+
+            if (s.SocketHandle != 0)
+            {
+                if (!byHandle.TryGetValue(s.SocketHandle, out var existing) || s.ProcessId < existing.ProcessId)
+                    byHandle[s.SocketHandle] = s;
+            }
+            else
+            {
+                noHandle.Add(s);
+            }
+        }
+
+        foreach (var s in byHandle.Values.Concat(noHandle))
+        {
+            if (protocol == TransportProtocol.Tcp)
+            {
+                var tcpState = s.TcpState ?? TcpState.Unknown;
+                var isListen = tcpState == TcpState.Listen;
+                output.Add(new NetworkConnection(
+                    TransportProtocol.Tcp,
+                    s.Family,
+                    s.LocalAddress,
+                    s.LocalPort,
+                    isListen ? null : s.RemoteAddress,
+                    isListen ? null : s.RemotePort,
+                    tcpState.ToString(),
+                    s.ProcessId > 0 ? s.ProcessId : null,
+                    null)
+                {
+                    OwnerStatus = s.ProcessId > 0 ? ConnectionOwnerStatus.Identified : ConnectionOwnerStatus.Unknown,
+                    OwnerHidden = false
+                });
+            }
+            else
+            {
+                var hasRemote = s.RemotePort > 0 && s.RemoteAddress != "0.0.0.0" && s.RemoteAddress != "::";
+                output.Add(new NetworkConnection(
+                    TransportProtocol.Udp,
+                    s.Family,
+                    s.LocalAddress,
+                    s.LocalPort,
+                    hasRemote ? s.RemoteAddress : null,
+                    hasRemote ? s.RemotePort : null,
+                    null,
+                    s.ProcessId > 0 ? s.ProcessId : null,
+                    null)
+                {
+                    OwnerStatus = s.ProcessId > 0 ? ConnectionOwnerStatus.Identified : ConnectionOwnerStatus.Unknown,
+                    OwnerHidden = false
+                });
+            }
+        }
+    }
+
+    private static List<NetworkConnection> FilterByFamily(List<NetworkConnection> rows, bool wantV4, bool wantV6)
+    {
+        if (wantV4 && wantV6)
+            return rows;
+        return rows.Where(r => MatchesFamily(r.Family, wantV4, wantV6)).ToList();
+    }
+
+    private static bool MatchesFamily(AddressFamily family, bool wantV4, bool wantV6)
+        => (family == AddressFamily.InterNetwork && wantV4) || (family == AddressFamily.InterNetworkV6 && wantV6);
+
+    private static void EnrichUnambiguousOwners(
+        List<NetworkConnection> rows,
+        TransportProtocol protocol,
+        List<MacLibprocSocket> libproc)
+    {
+        var sysctlCounts = new Dictionary<MacEndpointKey, int>();
+        foreach (var row in rows)
+        {
+            var key = KeyForRow(row);
+            sysctlCounts[key] = sysctlCounts.GetValueOrDefault(key) + 1;
+        }
+
+        var libprocPids = new Dictionary<MacEndpointKey, HashSet<int>>();
+        foreach (var s in libproc)
+        {
+            if (s.Protocol != protocol || s.ProcessId <= 0)
+                continue;
+            var key = KeyForLibproc(s);
+            if (!libprocPids.TryGetValue(key, out var set))
+            {
+                set = [];
+                libprocPids[key] = set;
+            }
+            set.Add(s.ProcessId);
+        }
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            if (row.OwnerStatus != ConnectionOwnerStatus.Hidden || row.ProcessId is not null)
+                continue;
+            var key = KeyForRow(row);
+            if (sysctlCounts.GetValueOrDefault(key) == 1 && libprocPids.TryGetValue(key, out var pids) && pids.Count == 1)
+            {
+                var pid = pids.First();
+                rows[i] = row with
+                {
+                    ProcessId = pid,
+                    OwnerStatus = ConnectionOwnerStatus.Identified,
+                    OwnerHidden = false
+                };
+            }
+        }
+    }
+
+    private static MacEndpointKey KeyForRow(NetworkConnection row)
+    {
+        var any = row.Family == AddressFamily.InterNetworkV6 ? "::" : "0.0.0.0";
+        return new MacEndpointKey(
+            row.Protocol,
+            row.Family,
+            row.LocalAddress,
+            row.LocalPort,
+            row.RemoteAddress ?? any,
+            row.RemotePort ?? 0);
+    }
+
+    private static MacEndpointKey KeyForLibproc(MacLibprocSocket s)
+    {
+        var any = s.Family == AddressFamily.InterNetworkV6 ? "::" : "0.0.0.0";
+        var isListen = s.Protocol == TransportProtocol.Tcp && s.TcpState == TcpState.Listen;
+        var hasUdpRemote = s.Protocol == TransportProtocol.Udp && s.RemotePort > 0 && s.RemoteAddress != "0.0.0.0" && s.RemoteAddress != "::";
+        var remAddr = s.Protocol == TransportProtocol.Tcp
+            ? (isListen ? any : s.RemoteAddress)
+            : (hasUdpRemote ? s.RemoteAddress : any);
+        var remPort = s.Protocol == TransportProtocol.Tcp
+            ? (isListen ? 0 : s.RemotePort)
+            : (hasUdpRemote ? s.RemotePort : 0);
+        return new MacEndpointKey(s.Protocol, s.Family, s.LocalAddress, s.LocalPort, remAddr, remPort);
+    }
+
+    internal static TcpState MapMacTcpState(int state) => state switch
+    {
+        0 => TcpState.Closed,
+        1 => TcpState.Listen,
+        2 => TcpState.SynSent,
+        3 => TcpState.SynReceived,
+        4 => TcpState.Established,
+        5 => TcpState.CloseWait,
+        6 => TcpState.FinWait1,
+        7 => TcpState.Closing,
+        8 => TcpState.LastAck,
+        9 => TcpState.FinWait2,
+        10 => TcpState.TimeWait,
+        _ => TcpState.Unknown
+    };
+
+    internal static List<NetworkConnection>? ParsePcbListNConnections(
+        ReadOnlySpan<byte> data,
+        TransportProtocol protocol)
     {
         // Header is struct xinpgen (24 bytes on 64-bit Darwin).
         if (data.Length < 24)
-            return;
+            return null;
 
         var offset = (int)BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(0, 4));
         if (offset < 16 || offset > data.Length)
-            return;
+            return null;
+
+        var rows = new List<NetworkConnection>();
 
         AddressFamily? curFamily = null;
         string? curLocal = null;
@@ -92,26 +315,78 @@ internal static class NetworkMacTables
         string? curRemote = null;
         int curRemotePort = 0;
         int? curPid = null;
+        TcpState? curTcpState = null;
 
         void Flush()
         {
             if (curFamily is { } fam && curLocal is not null)
             {
-                var key = new ConnectionOwnerKey(
-                    protocol,
-                    fam,
-                    curLocal,
-                    curLocalPort,
-                    curRemote ?? (fam == AddressFamily.InterNetworkV6 ? "::" : "0.0.0.0"),
-                    curRemotePort);
-                map[key] = new ConnectionOwnerInfo(curPid is > 0 ? curPid : null, curPid is null or <= 0);
+                if (protocol == TransportProtocol.Tcp)
+                {
+                    var tcpState = curTcpState ?? TcpState.Unknown;
+                    var isListen = tcpState == TcpState.Listen;
+                    int? pid = curPid is > 0 ? curPid : null;
+                    ConnectionOwnerStatus status;
+                    bool hidden;
+                    if (pid is not null)
+                    {
+                        status = ConnectionOwnerStatus.Identified;
+                        hidden = false;
+                    }
+                    else if (tcpState is TcpState.TimeWait or TcpState.Closed)
+                    {
+                        status = ConnectionOwnerStatus.NoOwner;
+                        hidden = false;
+                    }
+                    else
+                    {
+                        status = ConnectionOwnerStatus.Hidden;
+                        hidden = true;
+                    }
+
+                    rows.Add(new NetworkConnection(
+                        TransportProtocol.Tcp,
+                        fam,
+                        curLocal,
+                        curLocalPort,
+                        isListen ? null : curRemote,
+                        isListen ? null : curRemotePort,
+                        tcpState.ToString(),
+                        pid,
+                        null)
+                    {
+                        OwnerStatus = status,
+                        OwnerHidden = hidden
+                    });
+                }
+                else
+                {
+                    var hasRemote = curRemotePort > 0 && curRemote is not null && curRemote != "0.0.0.0" && curRemote != "::";
+                    int? pid = curPid is > 0 ? curPid : null;
+                    rows.Add(new NetworkConnection(
+                        TransportProtocol.Udp,
+                        fam,
+                        curLocal,
+                        curLocalPort,
+                        hasRemote ? curRemote : null,
+                        hasRemote ? curRemotePort : null,
+                        null,
+                        pid,
+                        null)
+                    {
+                        OwnerStatus = pid is not null ? ConnectionOwnerStatus.Identified : ConnectionOwnerStatus.Hidden,
+                        OwnerHidden = pid is null
+                    });
+                }
             }
+
             curFamily = null;
             curLocal = null;
             curLocalPort = 0;
             curRemote = null;
             curRemotePort = 0;
             curPid = null;
+            curTcpState = null;
         }
 
         while (offset + 8 <= data.Length)
@@ -121,37 +396,44 @@ internal static class NetworkMacTables
             if (len < 8 || offset + len > data.Length)
                 break;
 
-            // Trailing xinpgen has len == 24 and kind != Xso* (usually xig_count)
+            // Trailing xinpgen has len == 24 and ends the buffer.
             if (len == 24 && offset + len == data.Length)
                 break;
 
             var item = data.Slice(offset, len);
-            if (kind == XsoInpcb && item.Length >= 84)
+            if (kind == XsoInpcb && item.Length >= 80)
             {
                 Flush();
                 curRemotePort = BinaryPrimitives.ReadUInt16BigEndian(item.Slice(16, 2));
                 curLocalPort = BinaryPrimitives.ReadUInt16BigEndian(item.Slice(18, 2));
-                var vflag = item[48];
+                // struct xinpcb_n is #pragma pack(4): inp_vflag=44, faddr=48 (v4 at 60), laddr=64 (v4 at 76).
+                var vflag = item[44];
                 if ((vflag & InpIpv6) != 0)
                 {
                     curFamily = AddressFamily.InterNetworkV6;
-                    curRemote = new IPAddress(item.Slice(52, 16)).ToString();
-                    curLocal = new IPAddress(item.Slice(68, 16)).ToString();
+                    curRemote = FormatMacIpv6(item.Slice(48, 16));
+                    curLocal = FormatMacIpv6(item.Slice(64, 16));
                 }
                 else if ((vflag & InpIpv4) != 0)
                 {
                     curFamily = AddressFamily.InterNetwork;
-                    curRemote = new IPAddress(item.Slice(64, 4)).ToString();
-                    curLocal = new IPAddress(item.Slice(80, 4)).ToString();
+                    curRemote = new IPAddress(item.Slice(60, 4)).ToString();
+                    curLocal = new IPAddress(item.Slice(76, 4)).ToString();
                 }
             }
-            else if (kind == XsoSocket && item.Length >= 76)
+            else if (kind == XsoSocket && item.Length >= 72)
             {
-                var pid = BinaryPrimitives.ReadInt32LittleEndian(item.Slice(72, 4));
-                if (pid <= 0 && item.Length >= 80)
-                    pid = BinaryPrimitives.ReadInt32LittleEndian(item.Slice(76, 4));
+                // struct xsocket_n is #pragma pack(4): so_last_pid=68, so_e_pid=72.
+                var pid = BinaryPrimitives.ReadInt32LittleEndian(item.Slice(68, 4));
+                if (pid <= 0 && item.Length >= 76)
+                    pid = BinaryPrimitives.ReadInt32LittleEndian(item.Slice(72, 4));
                 if (pid > 0)
                     curPid = pid;
+            }
+            else if (kind == XsoTcpcb && item.Length >= 40)
+            {
+                var rawState = BinaryPrimitives.ReadInt32LittleEndian(item.Slice(36, 4));
+                curTcpState = MapMacTcpState(rawState);
             }
 
             // Items are 8-byte aligned.
@@ -160,19 +442,34 @@ internal static class NetworkMacTables
         }
 
         Flush();
+        return rows;
     }
 
-    private static void EnrichFromLibproc(Dictionary<ConnectionOwnerKey, ConnectionOwnerInfo> map)
+    internal static string FormatMacIpv6(ReadOnlySpan<byte> raw)
+    {
+        var bytes = raw.ToArray();
+        if ((bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80) || (bytes[0] == 0xFF && (bytes[1] & 0x0F) == 0x02))
+        {
+            var scope = BinaryPrimitives.ReadUInt16BigEndian(raw.Slice(2, 2));
+            bytes[2] = 0;
+            bytes[3] = 0;
+            return scope > 0 ? new IPAddress(bytes, scope).ToString() : new IPAddress(bytes).ToString();
+        }
+        return new IPAddress(bytes).ToString();
+    }
+
+    private static List<MacLibprocSocket>? ReadLibprocSockets()
     {
         var pidCount = ProcListAllPids(IntPtr.Zero, 0);
         if (pidCount <= 0)
-            return;
+            return null;
 
         var pids = new int[pidCount + 64];
         var bytes = ProcListAllPids(pids, pids.Length * sizeof(int));
         if (bytes <= 0)
-            return;
+            return null;
 
+        var result = new List<MacLibprocSocket>();
         var actualPids = Math.Min(pids.Length, bytes / sizeof(int));
         var fdBufSize = 4096 * 8;
         var fdBuf = Marshal.AllocHGlobal(fdBufSize);
@@ -190,7 +487,6 @@ internal static class NetworkMacTables
                 if (gotFds <= 0)
                     continue;
 
-                // struct proc_fdinfo is 8 bytes: int32 proc_fd (0), uint32 proc_fdtype (4).
                 var fdCount = gotFds / 8;
                 for (var f = 0; f < fdCount; f++)
                 {
@@ -200,17 +496,6 @@ internal static class NetworkMacTables
                         continue;
 
                     var gotSock = ProcPidFdInfo(pid, fd, ProcPidFdSocketInfo, sockBuf, sockBufSize);
-                    if (gotSock < 280)
-                        continue;
-
-                    // 64-bit Darwin struct socket_fdinfo:
-                    //   proc_fileinfo (0..24) + socket_info (24..):
-                    //   soi_stat (24..160, 136 bytes), soi_so (160), soi_pcb (168),
-                    //   soi_type (176), soi_protocol (180), soi_family (184),
-                    //   soi_kind (256: SOCKINFO_IN=1, SOCKINFO_TCP=2),
-                    //   soi_proto / in_sockinfo (264):
-                    //     insi_fport (264, net order in low 16), insi_lport (268, net order in low 16),
-                    //     insi_vflag (288), insi_faddr (296, v4 at 308), insi_laddr (312, v4 at 324).
                     if (gotSock < 328)
                         continue;
 
@@ -222,6 +507,7 @@ internal static class NetworkMacTables
                     if (fam != AfInet && fam != AfInet6)
                         continue;
 
+                    var soiSo = unchecked((ulong)Marshal.ReadInt64(sockBuf, 160));
                     var tp = (kind == 2 || proto == 6) ? TransportProtocol.Tcp : TransportProtocol.Udp;
                     var af = fam == AfInet6 ? AddressFamily.InterNetworkV6 : AddressFamily.InterNetwork;
 
@@ -237,8 +523,8 @@ internal static class NetworkMacTables
                         var lb = new byte[16];
                         Marshal.Copy(sockBuf + 296, fb, 0, 16);
                         Marshal.Copy(sockBuf + 312, lb, 0, 16);
-                        faddr = new IPAddress(fb).ToString();
-                        laddr = new IPAddress(lb).ToString();
+                        faddr = FormatMacIpv6(fb);
+                        laddr = FormatMacIpv6(lb);
                     }
                     else
                     {
@@ -250,9 +536,14 @@ internal static class NetworkMacTables
                         laddr = new IPAddress(lb).ToString();
                     }
 
-                    var key = new ConnectionOwnerKey(tp, af, laddr, lport, faddr, fport);
-                    if (!map.ContainsKey(key) || map[key].ProcessId is null)
-                        map[key] = new ConnectionOwnerInfo(pid, false);
+                    TcpState? tcpState = null;
+                    if (tp == TransportProtocol.Tcp && kind == 2 && gotSock >= 348)
+                    {
+                        var rawState = Marshal.ReadInt32(sockBuf, 344);
+                        tcpState = MapMacTcpState(rawState);
+                    }
+
+                    result.Add(new MacLibprocSocket(soiSo, tp, af, laddr, lport, faddr, fport, tcpState, pid));
                 }
             }
         }
@@ -261,6 +552,8 @@ internal static class NetworkMacTables
             Marshal.FreeHGlobal(sockBuf);
             Marshal.FreeHGlobal(fdBuf);
         }
+
+        return result;
     }
 
     public static (IpStatisticsSnapshot? IpV4, IpStatisticsSnapshot? IpV6, IcmpStatisticsSnapshot? IcmpV4, IcmpStatisticsSnapshot? IcmpV6) GetIpAndIcmpStatistics()

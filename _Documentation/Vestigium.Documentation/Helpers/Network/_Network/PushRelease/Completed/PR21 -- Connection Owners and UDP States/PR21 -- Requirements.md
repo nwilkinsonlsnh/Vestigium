@@ -1,7 +1,8 @@
 # PR21 — Requirements
 
 **Application:** Vestigium.Helpers.Network
-**Status:** Draft
+**Status:** Completed — 1 January 2027
+**Follow-up:** PR21.09 is done by the user; PR21.10–PR21.11 follow in Vestigium.Suite.
 **Release:** PR21 — Connection Owners and UDP States
 **Slices:** a implementation, b test suite, c documentation
 
@@ -221,3 +222,4 @@ The documentation is on `documentation/PR21-Connection-Owners-and-UDP-States`, f
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR21: Connection Owners and UDP States. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Completed the library implementation and moved PR21 to Completed. PR21.09 (publishing both packages with vNugetPub) is done by the user. PR21.10–PR21.11 follow in Vestigium.Suite. |

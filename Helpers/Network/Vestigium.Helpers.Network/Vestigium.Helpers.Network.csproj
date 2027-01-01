@@ -5,9 +5,9 @@
     <AssemblyName>Vestigium.Helpers.Network</AssemblyName>
     <Description>Workstation inventory and protocol jobs for diagnostic hosts. Logging via Vestigium.Logging. Campaign stats via Vestigium.Helpers.Json. P95 via Analytics. Share probes via FileIo. OUI lookup is a caller URL. The embedded snapshot is a stub.</Description>
     <!-- 1.4.10 adds the common-port catalog. Forward by port, reverse by name. -->
-    <Version>2.7.0</Version>
+    <Version>2.8.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReleaseNotes>PR20 (2.7.0): Returns available TCP and UDP statistics on Linux and macOS, with nullable counters in the new NullableCounters, and reads unsupported Linux counters from the system tables. Starts path ping sampling as soon as a hop is found, looks up hop names separately with a 1.5 second limit, and returns per-hop timings and sample completion times. Windows, Linux and macOS.</PackageReleaseNotes>
+    <PackageReleaseNotes>PR21 (2.8.0): Reads each network connection directly with its own owning program, keeps repeated system rows, leaves UDP states empty, and adds TcpConnectionState and OwnerStatus. Listening filter returns TCP listening ports and UDP ports with no remote endpoint. Adds connected UDP remote endpoints on macOS. Windows, Linux and macOS.</PackageReleaseNotes>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;icmp;dns;share;oui;netbios;lmhosts;ports;vestigium</PackageTags>

@@ -2,8 +2,9 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR21-IMP
-**Version:** 1
-**Status:** Draft
+**Version:** 2
+**Status:** Completed — 1 January 2027
+**Follow-up:** PR21.09 is done by the user; PR21.10–PR21.11 follow in Vestigium.Suite.
 **Date:** 1 January 2027
 **Companions:** `PR21 -- Requirements.md`, `PR21b -- TestSuite.md`, `PR21c -- Documentation.md`
 **Projects:** `Helpers/Network/Vestigium.Helpers.Network`, `Helpers/Network/Vestigium.Helpers.Network.Elevated`, `Helpers/Network/Vestigium.Helpers.Network.Elevated.Host`, `Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Elevated.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Tests`
@@ -74,7 +75,7 @@ Files are in `Helpers/Network/Vestigium.Helpers.Network/` unless another path is
 
 1. Add a list parser beside `ParsePcbListN` in `NetworkMacTables.cs`. Keep each `xinpcb_n` group as a separate row, including identical endpoints.
 2. Read `XSO_TCPCB` in each TCP group, using the constant from Apple's XNU headers. In Apple's `xtcpcb_n`, `t_state` is at byte offset 36: length and kind (8 bytes), `t_segq` (8), `t_dupacks` (4), and four timer values (16). Confirm this offset with recorded buffers and live sockets on macOS. Map states using requirements section 3.5.1.
-3. Prefer the existing process ID at offset 72 of `XSO_SOCKET`, then the effective process ID at offset 76, as today.
+3. Read the process ID from offset 68 of `XSO_SOCKET` (`so_last_pid`), then the effective process ID from offset 72 (`so_e_pid`). Apple declares these structures under `#pragma pack(4)`. In `xinpcb_n`, `inp_vflag` is at offset 44 and the remote and local addresses are at offsets 48 and 64; their IPv4 addresses are at offsets 60 and 76. These offsets were confirmed by the live macOS tests.
 4. When sysctl succeeds, use libproc only to fill a missing owner. Fill it only when exactly one sysctl row and exactly one accessible process have the same protocol, family and full local and remote endpoints. Never add rows from libproc in this case. Do not assign an owner to a Time wait or Closed TCP row that has no owner.
 5. If sysctl fails or returns an unreadable buffer for a protocol, build that protocol's rows from libproc and use the socket identity (`soi_so`) to avoid repeating a socket shared by several processes. Libproc exposes TCP state in `tcp_sockinfo`; read `tcpsi_state` at offset 344 of `socket_fdinfo` after confirming it on macOS, or report `Unknown` if it cannot be read. This fallback can miss other users' sockets, and the README describes that limit. If both readers fail, throw an error.
 6. If both sysctl lists are readable and empty, return an empty list. Apple does not present these `pcblist_n` structures as a stable public API; the library already uses them. The macOS tests guard against layout changes.
@@ -102,3 +103,4 @@ The items listed in section 7 of `PR21 -- Requirements.md`.
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Completed the library implementation and moved PR21 to Completed. PR21.09 (publishing both packages with vNugetPub) is done by the user. PR21.10–PR21.11 follow in Vestigium.Suite. |
