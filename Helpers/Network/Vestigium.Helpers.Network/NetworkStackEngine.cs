@@ -119,27 +119,31 @@ internal static class NetworkStackEngine
         IcmpStatisticsSnapshot? icmp6 = null;
         var combinedFamilies = false;
 
-        try { tcp4 = MapTcp(props.GetTcpIPv4Statistics()); } catch (Exception) { }
-        try { tcp6 = MapTcp(props.GetTcpIPv6Statistics()); } catch (Exception) { }
-        try { udp4 = MapUdp(props.GetUdpIPv4Statistics()); } catch (Exception) { }
-        try { udp6 = MapUdp(props.GetUdpIPv6Statistics()); } catch (Exception) { }
-
         if (OperatingSystem.IsWindows())
         {
+            try { tcp4 = WithWindowsCounters(MapTcp(props.GetTcpIPv4Statistics())); } catch (Exception) { }
+            try { tcp6 = WithWindowsCounters(MapTcp(props.GetTcpIPv6Statistics())); } catch (Exception) { }
+            try { udp4 = WithWindowsCounters(MapUdp(props.GetUdpIPv4Statistics())); } catch (Exception) { }
+            try { udp6 = WithWindowsCounters(MapUdp(props.GetUdpIPv6Statistics())); } catch (Exception) { }
             try { ip4 = MapIp(props.GetIPv4GlobalStatistics()); } catch (Exception) { }
             try { ip6 = MapIp(props.GetIPv6GlobalStatistics()); } catch (Exception) { }
             try { icmp4 = MapIcmp4(props.GetIcmpV4Statistics()); } catch (Exception) { }
             try { icmp6 = MapIcmp6(props.GetIcmpV6Statistics()); } catch (Exception) { }
         }
-        else if (OperatingSystem.IsLinux())
+        else
         {
-            (ip4, ip6, icmp4, icmp6) = NetworkLinuxTables.GetIpAndIcmpStatistics();
-            if (tcp6 is null && tcp4 is not null)
-                combinedFamilies = true;
-        }
-        else if (OperatingSystem.IsMacOS())
-        {
-            (ip4, ip6, icmp4, icmp6) = NetworkMacTables.GetIpAndIcmpStatistics();
+            var linux = OperatingSystem.IsLinux();
+            var tables = new Lazy<LinuxProtocolTables>(() => linux ? NetworkLinuxProtocolStatistics.Read() : new LinuxProtocolTables());
+            tcp4 = ReadTcp(TryGet(() => props.GetTcpIPv4Statistics()), linux, tables);
+            tcp6 = ReadTcp(TryGet(() => props.GetTcpIPv6Statistics()), linux, tables);
+            udp4 = ReadUdp(TryGet(() => props.GetUdpIPv4Statistics()), linux, ipv4: true, tables);
+            udp6 = ReadUdp(TryGet(() => props.GetUdpIPv6Statistics()), linux, ipv4: false, tables);
+
+            if (linux)
+                (ip4, ip6, icmp4, icmp6) = NetworkLinuxTables.GetIpAndIcmpStatistics();
+            else if (OperatingSystem.IsMacOS())
+                (ip4, ip6, icmp4, icmp6) = NetworkMacTables.GetIpAndIcmpStatistics();
+
             if (tcp6 is null && tcp4 is not null)
                 combinedFamilies = true;
         }
@@ -277,6 +281,152 @@ internal static class NetworkStackEngine
             state,
             null,
             null);
+
+    private static TcpStatisticsSnapshot WithWindowsCounters(TcpStatisticsSnapshot snapshot)
+        => snapshot with
+        {
+            NullableCounters = new TcpStatisticsCounters
+            {
+                ConnectionsAccepted = snapshot.ConnectionsAccepted,
+                ConnectionsInitiated = snapshot.ConnectionsInitiated,
+                CumulativeConnections = snapshot.CumulativeConnections,
+                CurrentConnections = snapshot.CurrentConnections,
+                FailedConnectionAttempts = snapshot.FailedConnectionAttempts,
+                ResetConnections = snapshot.ResetConnections,
+                SegmentsReceived = snapshot.SegmentsReceived,
+                SegmentsSent = snapshot.SegmentsSent,
+                ErrorsReceived = snapshot.ErrorsReceived,
+            }
+        };
+
+    private static UdpStatisticsSnapshot WithWindowsCounters(UdpStatisticsSnapshot snapshot)
+        => snapshot with
+        {
+            NullableCounters = new UdpStatisticsCounters
+            {
+                DatagramsReceived = snapshot.DatagramsReceived,
+                DatagramsSent = snapshot.DatagramsSent,
+                IncomingDatagramsDiscarded = snapshot.IncomingDatagramsDiscarded,
+                IncomingDatagramsWithErrors = snapshot.IncomingDatagramsWithErrors,
+            }
+        };
+
+    private static T? TryGet<T>(Func<T> read) where T : class
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    internal static TcpStatisticsSnapshot? ReadTcp(TcpStatistics? source, bool linux, Lazy<LinuxProtocolTables> tables)
+    {
+        long? Read(string counter, Func<TcpStatistics, long> getter)
+        {
+            if (source is not null)
+            {
+                try
+                {
+                    return getter(source);
+                }
+                catch (PlatformNotSupportedException)
+                {
+                    if (linux)
+                        return NetworkLinuxProtocolStatistics.Tcp(tables.Value, counter);
+                    return null;
+                }
+                catch (Exception)
+                {
+                    return null;
+                }
+            }
+
+            return linux ? NetworkLinuxProtocolStatistics.Tcp(tables.Value, counter) : null;
+        }
+
+        var counters = new TcpStatisticsCounters
+        {
+            ConnectionsAccepted = Read("ConnectionsAccepted", s => s.ConnectionsAccepted),
+            ConnectionsInitiated = Read("ConnectionsInitiated", s => s.ConnectionsInitiated),
+            CumulativeConnections = Read("CumulativeConnections", s => s.CumulativeConnections),
+            CurrentConnections = Read("CurrentConnections", s => s.CurrentConnections),
+            FailedConnectionAttempts = Read("FailedConnectionAttempts", s => s.FailedConnectionAttempts),
+            ResetConnections = Read("ResetConnections", s => s.ResetConnections),
+            SegmentsReceived = Read("SegmentsReceived", s => s.SegmentsReceived),
+            SegmentsSent = Read("SegmentsSent", s => s.SegmentsSent),
+            ErrorsReceived = Read("ErrorsReceived", s => s.ErrorsReceived),
+        };
+
+        if (counters.ConnectionsAccepted is null && counters.ConnectionsInitiated is null && counters.CumulativeConnections is null
+            && counters.CurrentConnections is null && counters.FailedConnectionAttempts is null && counters.ResetConnections is null
+            && counters.SegmentsReceived is null && counters.SegmentsSent is null && counters.ErrorsReceived is null)
+            return null;
+
+        return new TcpStatisticsSnapshot(
+            counters.ConnectionsAccepted ?? 0,
+            counters.ConnectionsInitiated ?? 0,
+            counters.CumulativeConnections ?? 0,
+            counters.CurrentConnections ?? 0,
+            counters.FailedConnectionAttempts ?? 0,
+            counters.ResetConnections ?? 0,
+            counters.SegmentsReceived ?? 0,
+            counters.SegmentsSent ?? 0,
+            counters.ErrorsReceived ?? 0)
+        {
+            NullableCounters = counters
+        };
+    }
+
+    internal static UdpStatisticsSnapshot? ReadUdp(UdpStatistics? source, bool linux, bool ipv4, Lazy<LinuxProtocolTables> tables)
+    {
+        long? Read(string counter, Func<UdpStatistics, long> getter)
+        {
+            if (source is not null)
+            {
+                try
+                {
+                    return getter(source);
+                }
+                catch (PlatformNotSupportedException)
+                {
+                    if (linux)
+                        return NetworkLinuxProtocolStatistics.Udp(tables.Value, ipv4, counter);
+                    return null;
+                }
+                catch (Exception)
+                {
+                    return null;
+                }
+            }
+
+            return linux ? NetworkLinuxProtocolStatistics.Udp(tables.Value, ipv4, counter) : null;
+        }
+
+        var counters = new UdpStatisticsCounters
+        {
+            DatagramsReceived = Read("DatagramsReceived", s => s.DatagramsReceived),
+            DatagramsSent = Read("DatagramsSent", s => s.DatagramsSent),
+            IncomingDatagramsDiscarded = Read("IncomingDatagramsDiscarded", s => s.IncomingDatagramsDiscarded),
+            IncomingDatagramsWithErrors = Read("IncomingDatagramsWithErrors", s => s.IncomingDatagramsWithErrors),
+        };
+
+        if (counters.DatagramsReceived is null && counters.DatagramsSent is null
+            && counters.IncomingDatagramsDiscarded is null && counters.IncomingDatagramsWithErrors is null)
+            return null;
+
+        return new UdpStatisticsSnapshot(
+            counters.DatagramsReceived ?? 0,
+            counters.DatagramsSent ?? 0,
+            counters.IncomingDatagramsDiscarded ?? 0,
+            counters.IncomingDatagramsWithErrors ?? 0)
+        {
+            NullableCounters = counters
+        };
+    }
 
     private static TcpStatisticsSnapshot MapTcp(TcpStatistics s)
         => new(

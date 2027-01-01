@@ -59,3 +59,8 @@ Only the 11 `NetworkOperation` values are accepted:
 - Six framework-dependent RID builds (`win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64`, `osx-arm64`) under `tools/<rid>/`.
 - `<DebugType>embedded</DebugType>` on library and host; no `.pdb` files packed.
 - `build/` and `buildTransitive/` `.targets` copy the matching RID (or all six for portable consumers) to `elevated/<rid>/` in output and publish directories.
+
+## PR20
+
+`Vestigium.Helpers.Network.Elevated` 1.5.0 depends on `Vestigium.Helpers.Network` 2.7.0. The helper runs the updated path ping and returns the new optional timing fields. Older results without those fields are read as `null`. Protocol version stays 1.
+

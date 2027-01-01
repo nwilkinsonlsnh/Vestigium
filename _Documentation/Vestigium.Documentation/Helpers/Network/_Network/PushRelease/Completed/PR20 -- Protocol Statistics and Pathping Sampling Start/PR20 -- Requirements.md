@@ -1,7 +1,8 @@
 # PR20 — Requirements
 
 **Application:** Vestigium.Helpers.Network
-**Status:** Draft
+**Status:** Completed — 1 January 2027
+**Follow-up:** PR20.08 is done by the user; PR20.09–PR20.11 follow in Vestigium.Suite.
 **Release:** PR20 — Protocol Statistics and Pathping Sampling Start
 **Slices:** a implementation, b test suite, c documentation
 
@@ -188,3 +189,4 @@ The documentation is on `documentation/PR20-Protocol-Statistics-and-Pathping-Sam
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 31 Dec 2026 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR20: Protocol Statistics and Pathping Sampling Start. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Completed the library implementation and moved PR20 to Completed. PR20.08 (publishing both packages with vNugetPub) is done by the user. PR20.09–PR20.11 follow in Vestigium.Suite. |
