@@ -1,4 +1,4 @@
-# PR23c — Unknown Link Speed and CA1416 — Documentation
+# PR23c — Unknown Link Speed, Progress Race and CA1416 — Documentation
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR23-DOC
@@ -26,14 +26,14 @@ As in PR21 and PR22, the living documents and package README are updated at clos
 | `_Documentation/Vestigium.Documentation/Helpers/Network/_Network/Application/DesignSpec-Rev-1a.md` | Linux sysfs speed reading, Windows and macOS normalization, adapter watch speed, and the CA1416 fix. Version 2.10.0. |
 | `Helpers/Network/Vestigium.Helpers.Network/README.md` | Version 2.10.0. In plain language, explain that an unknown link speed is `null`, and `0` in adapter watch samples. |
 | `Helpers/Network/Vestigium.Helpers.Network/NetworkInventory.cs` and `AdapterWatchTypes.cs` | Document on the existing `SpeedBitsPerSecond` members that an unknown speed is `null` for an adapter and `0` for a watch sample. |
-| Vestigium.Suite `_Documentation/Vestigium.Suite.Documentation/Backlog.md` | Update BL-004 only at close-out. Do not change it in this documentation change. |
+| Vestigium.Suite `_Documentation/Vestigium.Suite.Documentation/Backlog.md` | Update BL-003 and BL-004 before the library merge, in a separate Suite documentation pull request. |
 | Vestigium.Suite vIpConfig living documents and help | Suite follow-up PR23.08: Nic PR01 uses Helpers.Network 2.10.0 and shows `-` for an unknown speed. |
 
 The Elevated living documents and README do not need a version change because Elevated stays 1.7.0.
 
 Only the `Vestigium.Helpers.Network` project file gets new `PackageReleaseNotes`:
 
-- `Vestigium.Helpers.Network` 2.10.0: PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, and fixes the CA1416 compiler warning in CounterSampleEngine.cs.
+- `Vestigium.Helpers.Network` 2.10.0: PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, and fixes the CA1416 compiler warning in CounterSampleEngine.cs.
 
 The Elevated `PushRelease/Active` folder keeps its `Placeholder.md`.
 
@@ -45,7 +45,7 @@ The documentation change removes `Placeholder.md` from `_Network/PushRelease/Act
 2. Build and run the relevant test projects from source on Windows, Linux and macOS, as `PR23b -- TestSuite.md` describes.
 3. Pack `Vestigium.Helpers.Network` locally and check the version, the MIT license, the README and the release notes.
 4. After the feature is squash-merged into `main`, the user publishes `Vestigium.Helpers.Network` 2.10.0 with vNugetPub. No one else publishes.
-5. At close-out, update BL-004 in the Vestigium.Suite central backlog.
+5. Before the library merge, update BL-003 and BL-004 in the Vestigium.Suite central backlog.
 6. In Vestigium.Suite, update `VestigiumNetworkVersion` to 2.10.0 and keep `VestigiumNetworkElevatedVersion` at 1.7.0, then implement Nic PR01 (vIpConfig).
 
 ## 3. Website
@@ -59,3 +59,4 @@ The `Vestigium.Helpers.Network` entry on `index.html` of `nwilkinsonlsnh/Vestigi
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |

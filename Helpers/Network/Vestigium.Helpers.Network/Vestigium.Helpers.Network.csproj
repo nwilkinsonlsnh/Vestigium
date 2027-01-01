@@ -7,7 +7,7 @@
     <!-- 1.4.10 adds the common-port catalog. Forward by port, reverse by name. -->
     <Version>2.10.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReleaseNotes>PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, and fixes the CA1416 compiler warning in CounterSampleEngine.cs.</PackageReleaseNotes>
+    <PackageReleaseNotes>PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, and fixes the CA1416 compiler warning in CounterSampleEngine.cs.</PackageReleaseNotes>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;icmp;dns;share;oui;netbios;lmhosts;ports;vestigium</PackageTags>

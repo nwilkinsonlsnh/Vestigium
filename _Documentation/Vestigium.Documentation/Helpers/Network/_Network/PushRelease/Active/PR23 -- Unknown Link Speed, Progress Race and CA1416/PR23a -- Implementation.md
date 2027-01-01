@@ -1,4 +1,4 @@
-# PR23a — Unknown Link Speed and CA1416 — Implementation
+# PR23a — Unknown Link Speed, Progress Race and CA1416 — Implementation
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR23-IMP
@@ -12,7 +12,7 @@
 
 ## Change
 
-The library returns no link speed when the operating system does not know it or it cannot be read. Linux reads the speed from sysfs. Windows and macOS keep the runtime value and normalize unknown values. The CA1416 warning is removed by writing the platform check in a form the analyzer recognizes.
+The library returns no link speed when the operating system does not know it or it cannot be read. Linux reads the speed from sysfs. Windows and macOS keep the runtime value and normalize unknown values. The CA1416 warning is removed by writing the platform check in a form the analyzer recognizes. `NetworkJob<TResult>` copies each reported progress into its own snapshot, updates the shared `Progress` object, and raises `ProgressChanged` with that snapshot on the reporting thread, one callback at a time.
 
 ## 1. Parts
 
@@ -22,9 +22,10 @@ The library returns no link speed when the operating system does not know it or 
 | PR23.02 | Vestigium.Helpers.Network | Read Linux link speed from `/sys/class/net/<interface>/speed` and return `null` for unknown values (R-01 to R-03). |
 | PR23.03 | Vestigium.Helpers.Network | Normalize Windows and macOS link speeds and use the same reader for adapter watch samples (R-04 to R-07). |
 | PR23.04 | Vestigium.Helpers.Network | Fix the CA1416 warning in `CounterSampleEngine.cs` (R-08, BL-004). |
+| PR23.04a | Vestigium.Helpers.Network | Fix the NetworkJob progress race (R-12 to R-14, BL-003). |
 | PR23.05 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR23 tests and run the relevant test projects on Windows, Linux and macOS (R-09). |
 | PR23.06 | Vestigium.Helpers.Network | Set version 2.10.0 and update release notes, README and living documents (R-10). |
-| PR23.07 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.10.0 with vNugetPub. Restore the `Active/Placeholder.md` when the slice is moved to `Completed`, and update BL-004 in the Vestigium.Suite central `Backlog.md` at close-out (R-11). |
+| PR23.07 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.10.0 with vNugetPub. Restore the `Active/Placeholder.md` when the slice is moved to `Completed`, and update BL-003 and BL-004 in the Vestigium.Suite central `Backlog.md` before the library merge (R-11). |
 | PR23.08 | Vestigium.Suite | Update Vestigium.Suite to Helpers.Network 2.10.0, keeping Elevated 1.7.0, and then implement Nic PR01 (vIpConfig). |
 
 ## Technical detail
@@ -70,6 +71,16 @@ private static long DiscardsOut(IPInterfaceStatistics stats)
 
 Rebuild without incremental state so the compiler checks the file again.
 
+### 6a. Progress Race (PR23.04a)
+
+In `Helpers/Network/Vestigium.Helpers.Network/NetworkJob.cs`, replace `Progress<NetworkProgress>` with a synchronous progress reporter.
+
+1. When `Report` is called, copy the reported `NetworkProgress` into a new snapshot. Use the job id when the reported job id is empty.
+2. Under one lock, copy the snapshot into the shared `Progress` object and raise `ProgressChanged` with the snapshot.
+3. Do not post the callback to the thread pool or to a synchronization context. The callback finishes before `Report` returns, so callbacks reported during the job finish before `RunAsync` returns.
+4. The lock keeps concurrent reports from overlapping in `ProgressChanged` and from mixing fields in `job.Progress`.
+5. `job.Progress` stays the same shared object and holds the latest values.
+
 ### 6. Elevated Helper
 
 No change. Run the Elevated tests with the library built from source to confirm compatibility. Do not change the Elevated package or host version.
@@ -89,3 +100,4 @@ The items listed in section 7 of `PR23 -- Requirements.md`.
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |

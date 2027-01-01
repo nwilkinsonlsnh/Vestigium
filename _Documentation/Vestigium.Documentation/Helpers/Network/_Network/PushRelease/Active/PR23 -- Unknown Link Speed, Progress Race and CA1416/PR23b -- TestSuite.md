@@ -1,4 +1,4 @@
-# PR23b — Unknown Link Speed and CA1416 — Test Suite
+# PR23b — Unknown Link Speed, Progress Race and CA1416 — Test Suite
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR23-TEST
@@ -43,6 +43,11 @@ Verification of the PR23 changes. The cases map to section 3 of `PR23 -- Require
 | U-12 | R-07 | JSON round trip of a `NetworkAdapter` with a `null` speed and with a valid speed. | `null` stays `null` and the valid speed stays the same. The property type remains `long?`. |
 | U-13 | R-08 | Short live counter sample on loopback on Windows, Linux and macOS. | The sample completes. On macOS, outgoing discards read `0`. On Windows and Linux, outgoing discards are non-negative. |
 | U-14 | R-10 | Pack `Vestigium.Helpers.Network` locally and run the existing Elevated tests against the library built from source. | The package is version 2.10.0, MIT, with the release notes. The Elevated package and host remain 1.7.0, and the Elevated tests pass. |
+| U-15 | R-12 | Report progress sequences 1, 3, 4 and 5 from one `NetworkJob`, and keep each `ProgressChanged` argument. | After `RunAsync` returns, the stored arguments still have sequences 1, 3, 4 and 5, in that order. Each argument is a different object from `job.Progress`. |
+| U-16 | R-12 | Report sequence 3 and then sequence 4. Keep the first callback argument. | The first argument still has sequence 3 after the later report. The callbacks are 3 then 4. |
+| U-17 | R-13 | Report 32 progress values from parallel threads. | All 32 sequences arrive exactly once, each callback's fields match its own sequence, and callbacks do not overlap. |
+| U-18 | R-13 | Report 16 progress values from parallel threads and read the collected callbacks immediately after `RunAsync` returns. | All 16 sequences are already present. |
+| U-19 | R-13 | Run `PR17_U07_Silent_hop_is_not_sampled_and_reports_stay_ordered` 50 times. | Every run passes. The live progress sequences are 1, 3, 4 and 5. |
 
 ## 3. Existing Tests to Update
 
@@ -75,3 +80,4 @@ Forcing every real driver to return a sentinel value; the fake tests cover those
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |
