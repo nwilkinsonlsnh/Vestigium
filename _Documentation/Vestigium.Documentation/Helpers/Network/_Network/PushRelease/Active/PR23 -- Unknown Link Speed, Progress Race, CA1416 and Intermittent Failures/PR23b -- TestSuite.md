@@ -55,6 +55,7 @@ Verification of the PR23 changes. The cases map to section 3 of `PR23 -- Require
 | U-24 | R-17 | `PR19_U28` records limiter slot timestamps for 10,000 echoes. | There are 10,000 slot timestamps. Each slot that is 1,000 slots after an earlier slot is at least 990 ms later. |
 | U-25 | R-16 | `Branch90CrapLinuxTablesTests.Neighbors_routes_and_parsers` on Windows, while other tests change `ProcRoot`. | The fixture routes are not empty. |
 | U-26 | R-18 | `LogFinished_cancelled_uses_operation_warning` while other tests log event 14515. | The cancelled line is event 14525. A 14515 line without `trace-z` does not fail the test. A 14515 line that contains `trace-z` fails it. |
+| U-27 | R-19 | Start a path ping whose reverse lookup stays blocked, wait until both samples have finished, then cancel. | The run is still active before the cancel. After the cancel it returns `Cancelled` promptly. |
 
 ## 3. Existing Tests to Update
 
@@ -89,3 +90,4 @@ Forcing every real driver to return a sentinel value; the fake tests cover those
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
 | 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |
 | 3 | 1 Jan 2027 | Nathaniel Wilkinson | Added the four intermittent failures fixed before publishing. |
+| 4 | 1 Jan 2027 | Nathaniel Wilkinson | Added the path ping cancellation race during a blocked reverse-DNS lookup. |

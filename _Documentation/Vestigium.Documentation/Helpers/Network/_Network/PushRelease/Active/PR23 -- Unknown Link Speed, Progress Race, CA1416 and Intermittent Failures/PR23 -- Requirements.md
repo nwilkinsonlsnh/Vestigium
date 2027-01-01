@@ -7,7 +7,7 @@
 
 ## 1. Summary
 
-Helpers.Network PR23 makes an unknown or unreadable network adapter link speed come back as `null` on Linux, Windows and macOS. It also fixes the NetworkJob progress race (backlog item BL-003) and the CA1416 compiler warning in `CounterSampleEngine.cs` (backlog item BL-004). Before publishing, it also fixes four intermittent test failures found on the PR23 branch. This unblocks Nic PR01 (vIpConfig) in Vestigium.Suite.
+Helpers.Network PR23 makes an unknown or unreadable network adapter link speed come back as `null` on Linux, Windows and macOS. It also fixes the NetworkJob progress race (backlog item BL-003) and the CA1416 compiler warning in `CounterSampleEngine.cs` (backlog item BL-004). Before publishing, it also fixes five intermittent failures found on the PR23 branch. This unblocks Nic PR01 (vIpConfig) in Vestigium.Suite.
 
 Done means that every caller of Helpers.Network gets either the real link speed in bits per second or no value, each `ProgressChanged` callback receives the progress values that were reported for it, those callbacks finish before `RunAsync` returns, and a clean build of the library reports no CA1416 warning. The result is published as `Vestigium.Helpers.Network` 2.10.0. `Vestigium.Helpers.Network.Elevated` stays at 1.7.0. Both packages stay MIT.
 
@@ -60,6 +60,7 @@ A `Q-` number refers to a decision in section 4.
 | R-16 | Keep `NetworkTestHooks.ProcRoot` local to the current asynchronous flow, so a parallel test cannot clear the fixture root used by `Branch90CrapLinuxTablesTests.Neighbors_routes_and_parsers`. |
 | R-17 | Check the PR19 rate window from the limiter's slot timestamps, not from the later moment when a transport continuation starts. Keep the existing 990 ms allowance. Record every slot, and require 10,000 slot timestamps. |
 | R-18 | In the logger tests that reject event 14515, ignore a 14515 line that does not contain the current test's own marker. A 14515 line written by the test itself still fails the assertion. |
+| R-19 | If the caller cancels a path ping while the run is waiting for a blocked reverse-DNS lookup, the result status is `Cancelled`. Read the caller cancellation after that wait, not before it. `MaxDuration` expiry is not caller cancellation. |
 
 ### 3.4 Tests and Release
 
@@ -79,7 +80,7 @@ A `Q-` number refers to a decision in section 4.
 
 `PackageReleaseNotes` for `Vestigium.Helpers.Network` 2.10.0:
 
-> PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, and fixes the CA1416 compiler warning in CounterSampleEngine.cs.
+> PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, fixes the CA1416 compiler warning in CounterSampleEngine.cs, and fixes five intermittent failures: elevated pathping sample order, Linux route fixture isolation, the echo-series rate-window check, shared logger event 14515, and a path ping that returned Success when the caller cancelled while a reverse-DNS lookup was still blocked.
 
 ## 4. Decisions
 
@@ -107,7 +108,7 @@ See `PR23c -- Documentation.md`.
 
 ## 7. Out of scope
 
-- Other backlog items. BL-003 and BL-004 are included. The four intermittent failures fixed before publishing are included.
+- Other backlog items. BL-003 and BL-004 are included. The five intermittent failures fixed before publishing are included.
 - Other adapter fields, such as interface metric, DNS servers and DHCP details.
 - The separate `Vestigium.Helpers.SystemInfo` package and other packages outside `Vestigium.Helpers.Network`.
 - Vestigium.Suite changes, which follow in PR23.08.
@@ -144,3 +145,5 @@ The documentation is on `documentation/PR23-Unknown-Link-Speed-and-CA1416`, from
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR23: Unknown Link Speed, Progress Race, CA1416 and Intermittent Failures. |
 | 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |
 | 3 | 1 Jan 2027 | Nathaniel Wilkinson | Added the four intermittent failures fixed before publishing. |
+| 4 | 1 Jan 2027 | Nathaniel Wilkinson | Added the path ping cancellation race during a blocked reverse-DNS lookup. |
+| 4 | 1 Jan 2027 | Nathaniel Wilkinson | Added the path ping cancellation race during a blocked reverse-DNS lookup. |

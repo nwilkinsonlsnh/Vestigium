@@ -231,6 +231,7 @@ Package 2.10.0, with Vestigium.Helpers.Network.Elevated 1.7.0.
 - Elevated pathping sample progress stays in completion order. The helper does not reorder `PathpingHop` frames into hop order.
 - The internal test hook `NetworkTestHooks.ProcRoot` is local to the current asynchronous flow, so parallel tests do not replace each other's Linux table fixtures.
 - The echo-series limiter still allows at most 1,000 sends in any period shorter than 1 second. The internal slot hook is for tests and does not change the limit.
+- If the caller cancels a path ping while it is waiting for a blocked reverse-DNS lookup, the result status is Cancelled.
 
 ## Revision History
 

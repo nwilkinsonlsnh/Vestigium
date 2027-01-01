@@ -24,7 +24,7 @@ The library returns no link speed when the operating system does not know it or 
 | PR23.04 | Vestigium.Helpers.Network | Fix the CA1416 warning in `CounterSampleEngine.cs` (R-08, BL-004). |
 | PR23.04a | Vestigium.Helpers.Network | Fix the NetworkJob progress race (R-12 to R-14, BL-003). |
 | PR23.05 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR23 tests and run the relevant test projects on Windows, Linux and macOS (R-09). |
-| PR23.05a | Vestigium.Helpers.Network and its tests | Fix the four intermittent failures before publishing (R-15 to R-18). |
+| PR23.05a | Vestigium.Helpers.Network and its tests | Fix the five intermittent failures before publishing (R-15 to R-19). |
 | PR23.06 | Vestigium.Helpers.Network | Set version 2.10.0 and update release notes, README and living documents (R-10). |
 | PR23.07 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.10.0 with vNugetPub. Restore the `Active/Placeholder.md` when the slice is moved to `Completed`, and update BL-003 and BL-004 in the Vestigium.Suite central `Backlog.md` before the library merge (R-11). |
 | PR23.08 | Vestigium.Suite | Update Vestigium.Suite to Helpers.Network 2.10.0, keeping Elevated 1.7.0, and then implement Nic PR01 (vIpConfig). |
@@ -92,6 +92,7 @@ The elevated progress path is unchanged. `PathpingProgressQueue` sends frames in
 2. `NetworkTestHooks.ProcRoot`: store the value in `AsyncLocal<string?>`. `Branch90CrapLinuxTablesTests.Neighbors_routes_and_parsers` also sets the fixture root at the start of the test method. Add `PR23_U21`, which checks that another flow does not see or clear that root.
 3. `IcmpEchoSeriesEngine.AcquireSendSlotAsync`: after the slot timestamp is stored, call the internal `NetworkTestHooks.EchoSeriesSendSlot` callback when a test has set it. The callback is also `AsyncLocal`. `PR19_U28` records those slot timestamps. The rate limiter itself is unchanged.
 4. `NetworkTraceAndRouteTests`: the three assertions that reject event 14515 also require the current test's marker (`trace-x` or `trace-y`, `trace-z`, and `echo-x` or `campaign=c1`).
+5. `PathpingEngine.RunAsync`: read `token.IsCancellationRequested` after `WaitForHopLookupsAsync`, immediately before `DecideStatus`. The earlier read happened before that wait, so a caller cancel that ended the blocked lookup wait could still return `Success`.
 
 ### 7. Versions (PR23.06)
 
@@ -110,3 +111,4 @@ The items listed in section 7 of `PR23 -- Requirements.md`.
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
 | 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |
 | 3 | 1 Jan 2027 | Nathaniel Wilkinson | Added the four intermittent failures fixed before publishing. |
+| 4 | 1 Jan 2027 | Nathaniel Wilkinson | Added the path ping cancellation race during a blocked reverse-DNS lookup. |

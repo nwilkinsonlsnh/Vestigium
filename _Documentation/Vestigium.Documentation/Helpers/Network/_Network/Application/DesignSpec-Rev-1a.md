@@ -194,6 +194,7 @@ Package 2.10.0. The internal LinkSpeedReader in LinkSpeedReader.cs is shared by 
 - Windows casts the unsigned ReceiveLinkSpeed to long, so ulong.MaxValue arrives as -1. Unsigned values above long.MaxValue are also normalized to unknown.
 - `PathpingProgressQueue` chains each progress send after the previous send, so elevated progress frames leave in enqueue order. `PathpingHop` frames are enqueued when each hop finishes sampling.
 - `NetworkTestHooks.ProcRoot` and `NetworkTestHooks.EchoSeriesSendSlot` use `AsyncLocal`, so one test flow does not change another. `EchoSeriesSendSlot` is called with the limiter slot timestamp and does not change when a slot is granted.
+- `PathpingEngine` reads caller cancellation after it finishes waiting for reverse-DNS lookups, so a cancel during that wait returns `Cancelled`.
 
 ## Revision History
 
