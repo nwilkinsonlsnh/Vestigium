@@ -153,7 +153,7 @@ Spawn CLI tools. Install cron/schtasks/systemd. HTTP reachability client beyond 
 | PR19 | Pathping per-sample data (`SampleDetails`), 1,000 samples/hop with fractional intervals, answering-hop link loss (`LinkLossPercent` breaking change to `double?`, `NoDirectReply`, `RateLimitSuspected`), phase timings (`DiscoveryElapsed`, `SamplingElapsed`, `TotalElapsed`, `SampleSpan`), minimum 1 ms interval for multiple samples (replaces PR17 zero allowance), defaults 100 samples every 10 ms, and `NetworkHelper.IcmpEchoSeries` (paced non-blocking pings to one target, up to 10,000 echoes, >= 1 ms interval, live callbacks, timings, cancellation, `MaxDuration`). `Vestigium.Helpers.Network` 2.6.0 with `Vestigium.Helpers.Network.Elevated` 1.4.0. |
 | PR20 | TCP and UDP statistics per counter (`NullableCounters`), Linux fallback to `/proc/net/snmp` and `/proc/net/snmp6`, and macOS per-counter handling; pathping sampling starts when the first discovery probe finds an address, reverse DNS runs separately with a 1,500 ms limit, and per-hop and per-sample timings are recorded. `Vestigium.Helpers.Network` 2.7.0 with `Vestigium.Helpers.Network.Elevated` 1.5.0 — **completed** on 1 January 2027. PR20.08 (publishing both packages with vNugetPub) is done by the user. PR20.09–PR20.11 follow in Vestigium.Suite. |
 | PR21 | Connection rows read directly with their own owners on Windows, Linux and macOS; duplicate system rows preserved; UDP state empty; `TcpConnectionState` and `OwnerStatus`; listening filter returns TCP listening ports and UDP ports with no remote endpoint; connected UDP remote endpoints on macOS. `Vestigium.Helpers.Network` 2.8.0 with `Vestigium.Helpers.Network.Elevated` 1.6.0 — **completed** on 1 January 2027. PR21.09 (publishing both packages with vNugetPub) is done by the user. PR21.10–PR21.11 follow in Vestigium.Suite. |
-| PR22 | Route effective metric, interface metric, interface status, interface addresses and on-link flag; `ActiveOnly` keeps routes whose interface is up and defaults to false. Proposed `Vestigium.Helpers.Network` 2.9.0 with `Vestigium.Helpers.Network.Elevated` 1.7.0 — **active** (documentation). |
+| PR22 | Route effective metric, interface metric, interface status, interface addresses and on-link flag; `ActiveOnly` keeps routes whose interface is up and defaults to false. `Vestigium.Helpers.Network` 2.9.0 with `Vestigium.Helpers.Network.Elevated` 1.7.0 — **completed** on 1 January 2027. PR22.09 (publishing both packages with vNugetPub) is done by the user. PR22.10–PR22.18 follow in Vestigium.Suite. |
 | later | Scheduler package |
 
 ---
@@ -206,6 +206,15 @@ PR01–PR14 stand. PR15 amends decisions 1b, 12, 18, 19, 44, 46, 47, 48, 52, 80,
 - `ListeningOnly` returns TCP listening rows and UDP rows with no remote endpoint; combine with `Protocol = TransportProtocol.Tcp` for TCP only.
 - Connected UDP remote endpoints are populated on Linux and macOS; Windows leaves them `null` because its documented tables do not expose them.
 
+## PR22 — Route Metrics and Interface Status
+
+`Vestigium.Helpers.Network` 2.9.0, with `Vestigium.Helpers.Network.Elevated` 1.7.0.
+
+- `NetworkRoute` adds init-only `RouteMetric`, `InterfaceMetric`, `EffectiveMetric`, `InterfaceStatus` (`RouteInterfaceStatus`), `InterfaceAddress`, `InterfaceAddresses`, and `IsOnLink`. `Metric` stays unchanged and default `GetRoutes` results stay unchanged.
+- `NetworkRouteQuery` adds `ActiveOnly = false` as its last positional parameter. When true, it keeps `Up` and `Unknown` routes and excludes `Down`.
+- Windows reads `MIB_IPINTERFACE_ROW.Metric` via `GetIpInterfaceEntry` per family and interface (cached per call) and computes `EffectiveMetric = RouteMetric + InterfaceMetric`, or `null` for both if unreadable. Status comes from adapter `OperationalStatus`.
+- Linux and macOS have no separate interface metric, so `InterfaceMetric` is `null` and `EffectiveMetric` equals `RouteMetric`. Status comes from interface flags (`IFF_UP` and `IFF_RUNNING`) via `getifaddrs`; Linux netlink also honors `RTA_PREFSRC` for `InterfaceAddress` and `RTNH_F_LINKDOWN` for `Down`. macOS sets `IsOnLink` from `(rtm_flags & RTF_GATEWAY) == 0`.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -220,3 +229,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1f | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR19 (2.6.0): pathping samples, nullable link loss, hop statuses, phase timings, 1 ms minimum interval, 100/10 ms defaults, and `NetworkHelper.IcmpEchoSeries`. |
 | 1g | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR20 (2.7.0): nullable TCP and UDP counters, Linux and macOS statistics, early pathping sampling, bounded reverse DNS, and per-hop and per-sample timings. |
 | 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct per-row connection readers on Windows, Linux and macOS, duplicate preservation, empty UDP states, `TcpConnectionState`, `OwnerStatus`, and updated `ListeningOnly` filtering. |
+| 1i | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR22 (2.9.0): `RouteMetric`, `InterfaceMetric`, `EffectiveMetric`, `RouteInterfaceStatus`, `InterfaceAddress`, `InterfaceAddresses`, `IsOnLink`, and `NetworkRouteQuery.ActiveOnly`. |

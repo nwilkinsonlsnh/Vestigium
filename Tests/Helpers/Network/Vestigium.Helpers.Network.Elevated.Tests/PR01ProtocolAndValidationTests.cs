@@ -18,7 +18,7 @@ public sealed class PR01ProtocolAndValidationTests
 
         Assert.Contains("<TargetFramework>net10.0</TargetFramework>", elevCsproj);
         Assert.Contains("<IsPackable>true</IsPackable>", elevCsproj);
-        Assert.Contains("<Version>1.6.0</Version>", elevCsproj);
+        Assert.Contains("<Version>1.7.0</Version>", elevCsproj);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", elevCsproj);
         Assert.Contains("<DebugType>embedded</DebugType>", elevCsproj);
         Assert.Contains("Vestigium.Helpers.Network.csproj", elevCsproj);

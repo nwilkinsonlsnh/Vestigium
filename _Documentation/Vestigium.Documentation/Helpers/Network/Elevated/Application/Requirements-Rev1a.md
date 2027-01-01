@@ -67,3 +67,7 @@ Only the 11 `NetworkOperation` values are accepted:
 ## PR21
 
 `Vestigium.Helpers.Network.Elevated` 1.6.0 depends on `Vestigium.Helpers.Network` 2.8.0. The helper runs the updated `GetConnections` and returns each row with its own owner, empty UDP state, and `OwnerStatus`. Protocol version stays 1.
+
+## PR22
+
+`Vestigium.Helpers.Network.Elevated` 1.7.0 depends on `Vestigium.Helpers.Network` 2.9.0. `GetRoutes` is not an elevated operation; the helper is rebuilt with 2.9.0 and protocol version stays 1.

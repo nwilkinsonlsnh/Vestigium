@@ -694,19 +694,19 @@ internal static class NetworkMacTables
         if (!OperatingSystem.IsMacOS())
             return [];
 
-        var names = BuildInterfaceNames();
+        var catalog = RouteInterfaceCatalog.CollectFromSystem(RouteInterfaceCatalog.ReadUnixInterfaceFlags());
         var rows = new List<NetworkRoute>();
         if (family is RouteFamily.All or RouteFamily.Pv4)
         {
             var buf = ReadSysctlMib([CtlNet, PfRoute, 0, AfInet, NetRtDump, 0]);
             if (buf.Length > 0)
-                rows.AddRange(ParseRoutingTable(buf, names, neighborsOnly: false));
+                rows.AddRange(ParseRoutingTable(buf, catalog, neighborsOnly: false));
         }
         if (family is RouteFamily.All or RouteFamily.Pv6)
         {
             var buf = ReadSysctlMib([CtlNet, PfRoute, 0, AfInet6, NetRtDump, 0]);
             if (buf.Length > 0)
-                rows.AddRange(ParseRoutingTable(buf, names, neighborsOnly: false));
+                rows.AddRange(ParseRoutingTable(buf, catalog, neighborsOnly: false));
         }
         return rows;
     }
@@ -742,6 +742,15 @@ internal static class NetworkMacTables
         IReadOnlyDictionary<int, string> names,
         bool neighborsOnly)
     {
+        var infos = names.Select(kv => new RouteInterfaceInfo(kv.Key, kv.Value, RouteInterfaceStatus.Unknown, [], []));
+        return ParseRoutingTable(buf, new RouteInterfaceCatalog(infos), neighborsOnly);
+    }
+
+    internal static IReadOnlyList<NetworkRoute> ParseRoutingTable(
+        ReadOnlySpan<byte> buf,
+        RouteInterfaceCatalog catalog,
+        bool neighborsOnly)
+    {
         var routes = new List<NetworkRoute>();
         var offset = 0;
         // struct rt_msghdr on macOS is 92 bytes:
@@ -771,19 +780,26 @@ internal static class NetworkMacTables
                         : Ipv4Prefix.MaskFromPrefixV6(prefix);
                     var gwText = gw ?? (fam == AddressFamily.InterNetworkV6 ? "::" : "0.0.0.0");
                     var isStatic = (flags & RtfStatic) != 0;
-                    var proto = isStatic ? "static" : ((flags & RtfGateway) == 0 ? "local" : "kernel");
-                    names.TryGetValue(ifIndex, out var ifName);
-                    routes.Add(new NetworkRoute(
+                    var isOnLink = (flags & RtfGateway) == 0;
+                    var proto = isStatic ? "static" : (isOnLink ? "local" : "kernel");
+                    int? ifIdx = ifIndex > 0 ? ifIndex : null;
+                    var raw = new NetworkRoute(
                         fam,
                         dst,
                         prefix,
                         maskText,
                         gwText,
-                        ifName,
-                        ifIndex > 0 ? ifIndex : null,
+                        catalog.FindName(ifIdx),
+                        ifIdx,
                         (int)hopcount,
                         isStatic,
-                        proto));
+                        proto);
+                    routes.Add(RouteInterfaceCatalog.Enrich(
+                        raw,
+                        catalog,
+                        interfaceMetric: null,
+                        effectiveMetric: (int)hopcount,
+                        isOnLinkOverride: isOnLink));
                 }
             }
 

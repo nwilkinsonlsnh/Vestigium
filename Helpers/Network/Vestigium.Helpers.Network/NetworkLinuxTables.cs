@@ -394,19 +394,21 @@ internal static class NetworkLinuxTables
 
     public static IReadOnlyList<NetworkRoute> GetRoutes(RouteFamily family)
     {
+        var catalog = RouteInterfaceCatalog.CollectFromSystem(RouteInterfaceCatalog.ReadUnixInterfaceFlags());
+
         // R-44: Prefer rtnetlink RTM_GETROUTE dump of main table; fall back to /proc.
         if (NetworkTestHooks.ProcPath("/proc/net/route") == "/proc/net/route")
         {
-            var netlink = NetworkLinuxNetlink.TryGetRoutes(family);
+            var netlink = NetworkLinuxNetlink.TryGetRoutes(family, catalog);
             if (netlink is { Count: > 0 })
                 return netlink;
         }
 
         var rows = new List<NetworkRoute>();
         if (family is RouteFamily.All or RouteFamily.Pv4)
-            ReadIpv4Routes(rows);
+            ReadIpv4Routes(rows, catalog);
         if (family is RouteFamily.All or RouteFamily.Pv6)
-            ReadIpv6Routes(rows);
+            ReadIpv6Routes(rows, catalog);
         return rows;
     }
 
@@ -435,7 +437,7 @@ internal static class NetworkLinuxTables
         return rows;
     }
 
-    private static void ReadIpv4Routes(List<NetworkRoute> rows)
+    private static void ReadIpv4Routes(List<NetworkRoute> rows, RouteInterfaceCatalog catalog)
     {
         var path = NetworkTestHooks.ProcPath("/proc/net/route");
         if (!File.Exists(path))
@@ -443,11 +445,11 @@ internal static class NetworkLinuxTables
         foreach (var line in File.ReadLines(path).Skip(1))
         {
             if (TryParseIpv4Route(line, out var row))
-                rows.Add(row);
+                rows.Add(RouteInterfaceCatalog.Enrich(row, catalog, interfaceMetric: null, effectiveMetric: row.Metric));
         }
     }
 
-    private static void ReadIpv6Routes(List<NetworkRoute> rows)
+    private static void ReadIpv6Routes(List<NetworkRoute> rows, RouteInterfaceCatalog catalog)
     {
         var path = NetworkTestHooks.ProcPath("/proc/net/ipv6_route");
         if (!File.Exists(path))
@@ -455,7 +457,7 @@ internal static class NetworkLinuxTables
         foreach (var line in File.ReadLines(path))
         {
             if (TryParseIpv6Route(line, out var row))
-                rows.Add(row);
+                rows.Add(RouteInterfaceCatalog.Enrich(row, catalog, interfaceMetric: null, effectiveMetric: row.Metric));
         }
     }
 
@@ -497,7 +499,14 @@ internal static class NetworkLinuxTables
         var metric = int.TryParse(parts[6], out var m) ? m : 0;
         var prefix = Ipv4Prefix.PrefixFromMask(IPAddress.Parse(mask));
         route = new NetworkRoute(
-            AddressFamily.InterNetwork, dest, prefix, mask, gateway, parts[0], null, metric, false, "kernel");
+            AddressFamily.InterNetwork, dest, prefix, mask, gateway, parts[0], null, metric, false, "kernel")
+        {
+            RouteMetric = metric,
+            InterfaceMetric = null,
+            EffectiveMetric = metric,
+            InterfaceStatus = RouteInterfaceStatus.Unknown,
+            IsOnLink = RouteInterfaceCatalog.IsOnLinkGateway(AddressFamily.InterNetwork, gateway)
+        };
         return true;
     }
 
@@ -509,17 +518,25 @@ internal static class NetworkLinuxTables
             return false;
         var prefix = int.TryParse(parts[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var p) ? p : 0;
         var metric = int.TryParse(parts[5], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var m) ? m : 0;
+        var gw6 = FormatIpv6Hex(parts[4]);
         route = new NetworkRoute(
             AddressFamily.InterNetworkV6,
             FormatIpv6Hex(parts[0]),
             prefix,
             Ipv4Prefix.MaskFromPrefixV6(prefix),
-            FormatIpv6Hex(parts[4]),
+            gw6,
             parts[^1],
             null,
             metric,
             false,
-            "kernel");
+            "kernel")
+        {
+            RouteMetric = metric,
+            InterfaceMetric = null,
+            EffectiveMetric = metric,
+            InterfaceStatus = RouteInterfaceStatus.Unknown,
+            IsOnLink = RouteInterfaceCatalog.IsOnLinkGateway(AddressFamily.InterNetworkV6, gw6)
+        };
         return true;
     }
 
