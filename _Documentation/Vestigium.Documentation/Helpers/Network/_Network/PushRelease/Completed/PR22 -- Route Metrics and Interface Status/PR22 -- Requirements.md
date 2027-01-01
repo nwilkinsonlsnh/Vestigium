@@ -1,7 +1,8 @@
 # PR22 — Requirements
 
 **Application:** Vestigium.Helpers.Network
-**Status:** Draft
+**Status:** Completed — 1 January 2027
+**Follow-up:** PR22.09 is done by the user; PR22.10–PR22.18 follow in Vestigium.Suite.
 **Release:** PR22 — Route Metrics and Interface Status
 **Slices:** a implementation, b test suite, c documentation
 
@@ -194,3 +195,4 @@ The documentation is on `documentation/PR22-Route-Metrics-and-Interface-Status`,
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR22: Route Metrics and Interface Status. |
 | 2 | 1 Jan 2027 | Nathaniel Wilkinson | Updated the Suite follow-up to the agreed vRoute design. The library API is unchanged. |
+| 3 | 1 Jan 2027 | Nathaniel Wilkinson | Completed the library implementation and moved PR22 to Completed. PR22.09 (publishing both packages with vNugetPub) is done by the user. PR22.10–PR22.18 follow in Vestigium.Suite. |

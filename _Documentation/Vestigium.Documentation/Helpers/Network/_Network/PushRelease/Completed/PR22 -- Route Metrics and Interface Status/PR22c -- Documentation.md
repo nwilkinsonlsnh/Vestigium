@@ -2,8 +2,9 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR22-DOC
-**Version:** 2
-**Status:** Draft
+**Version:** 3
+**Status:** Completed — 1 January 2027
+**Follow-up:** PR22.09 is done by the user; PR22.10–PR22.18 follow in Vestigium.Suite.
 **Date:** 1 January 2027
 **Companions:** `PR22 -- Requirements.md`, `PR22a -- Implementation.md`, `PR22b -- TestSuite.md`
 **Projects:** `Helpers/Network/Vestigium.Helpers.Network`, `Helpers/Network/Vestigium.Helpers.Network.Elevated`, `Helpers/Network/Vestigium.Helpers.Network.Elevated.Host`
@@ -60,3 +61,4 @@ The `Vestigium.Helpers.Network` and `Vestigium.Helpers.Network.Elevated` entries
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
 | 2 | 1 Jan 2027 | Nathaniel Wilkinson | Updated the Suite follow-up to the agreed vRoute design. The library API is unchanged. |
+| 3 | 1 Jan 2027 | Nathaniel Wilkinson | Completed the library implementation and moved PR22 to Completed. PR22.09 (publishing both packages with vNugetPub) is done by the user. PR22.10–PR22.18 follow in Vestigium.Suite. |
