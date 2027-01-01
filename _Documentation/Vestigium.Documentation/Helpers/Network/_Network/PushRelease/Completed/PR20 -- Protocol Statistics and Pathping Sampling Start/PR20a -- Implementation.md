@@ -2,9 +2,10 @@
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR20-IMP
-**Version:** 1
-**Status:** Draft
-**Date:** 31 December 2026
+**Version:** 2
+**Status:** Completed — 1 January 2027
+**Follow-up:** PR20.08 is done by the user; PR20.09–PR20.11 follow in Vestigium.Suite.
+**Date:** 1 January 2027
 **Companions:** `PR20 -- Requirements.md`, `PR20b -- TestSuite.md`, `PR20c -- Documentation.md`
 **Projects:** `Helpers/Network/Vestigium.Helpers.Network`, `Helpers/Network/Vestigium.Helpers.Network.Elevated`, `Helpers/Network/Vestigium.Helpers.Network.Elevated.Host`, `Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Elevated.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Tests`
 
@@ -111,3 +112,4 @@ The items listed in section 7 of `PR20 -- Requirements.md`.
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 31 Dec 2026 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Completed the library implementation and moved PR20 to Completed. PR20.08 (publishing both packages with vNugetPub) is done by the user. PR20.09–PR20.11 follow in Vestigium.Suite. |

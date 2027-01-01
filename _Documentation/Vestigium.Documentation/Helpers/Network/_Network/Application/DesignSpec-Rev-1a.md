@@ -151,6 +151,10 @@ Package 2.7.0. `NetworkStackEngine` maps Linux and macOS TCP and UDP counters on
 
 For path ping only, `IcmpTraceEngine.ProbeHopAsync` reports a hop when its first discovery probe finds an address. Reverse DNS starts separately and is bounded by `WaitAsync` of 1,500 ms. The final result attaches names and per-hop timings. Standalone trace is unchanged.
 
+Linux reads TCP connection counters from the `Tcp` table in `/proc/net/snmp` (`PassiveOpens` for accepted connections, `ActiveOpens` for initiated connections, and their sum for cumulative connections) and UDP discarded datagrams from `RcvbufErrors`; UDP over IPv6 reads `Udp6RcvbufErrors` from `/proc/net/snmp6`. If the initial Linux .NET call fails, the whole snapshot is built from these tables. On macOS, TCP `ResetConnections` is `null` and there is no fallback. A missing counter leaves only its `NullableCounters` entry `null`, and the existing `long` property holds 0.
+
+`PathpingHop.DiscoveryElapsed` runs from the hop's first discovery probe to the end of its last one, excluding name lookup. `LookupElapsed` is the time spent on the hop's name lookup, or `null` when none started. `SamplingStarted` is the offset from the start of the run to the hop's first sample. `SamplingElapsed` runs from that hop's first sample to the end of its last one. `PathpingSample.CompletedOffsetMs` is the offset from the start of the run until the sample replied, timed out or failed.
+
 
 ## Revision History
 
