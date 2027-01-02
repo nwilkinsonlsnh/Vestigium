@@ -35,7 +35,7 @@ The Elevated living documents and README do not need a version change because El
 
 Only the `Vestigium.Helpers.Network` project file gets new `PackageReleaseNotes`:
 
-- `Vestigium.Helpers.Network` 2.11.0: PR24 (2.11.0): GetActionSupport reports the DHCP and DNS actions that the operating system and its running services actually support, whether or not an elevation provider is attached. Unsupported actions return NotSupported before any privilege check.
+- `Vestigium.Helpers.Network` 2.11.0: PR24 (2.11.0): GetActionSupport reports the DHCP and DNS actions that the operating system and its running services actually support, whether or not an elevation provider is attached. Unsupported actions return NotSupported before any privilege check. On Windows, DhcpInfo.LeaseObtained reports the original DHCP lease acquisition from GetAdaptersInfo, matching ipconfig /all, and falls back to the registry only when unavailable; the new DhcpInfo.LeaseRenewed reports the registry LeaseObtainedTime. Also fixes the Windows adapter metric and DNS cache listing, adds an ipconfig-style adapter list, and adds the node type, WINS proxy and per-adapter DNS suffix search list.
 
 The Elevated `PushRelease/Active` folder keeps its `Placeholder.md`.
 
@@ -65,5 +65,5 @@ The `Vestigium.Helpers.Network` entry on `index.html` of `nwilkinsonlsnh/Vestigi
 ## Adapter Inventory Documentation
 
 - Roadmap entry PR24 uses the title Accurate Action Support and Adapter Inventory.
-- Living Requirements and DesignSpec of Helpers.Network describe the effective Windows adapter metric, the lease times, `NetworkAdapterQuery.IpConfigView`, and the new members `WorkstationNetwork.NodeType`, `WorkstationNetwork.WinsProxyEnabled` and `NetworkAdapter.DnsSuffixSearchList`.
-- Release notes for 2.11.0 add: fixes the Windows adapter metric, the DHCP lease obtained time and the Windows DNS cache listing, adds an ipconfig-style adapter list, and adds the node type, WINS proxy and per-adapter DNS suffix search list.
+- Living Requirements and DesignSpec of Helpers.Network describe the effective Windows adapter metric, the lease times, `NetworkAdapterQuery.IpConfigView`, and the new members `WorkstationNetwork.NodeType`, `WorkstationNetwork.WinsProxyEnabled` and `NetworkAdapter.DnsSuffixSearchList`. Document `DhcpInfo.LeaseObtained` (GetAdaptersInfo, registry fallback), `DhcpInfo.LeaseRenewed` (registry `LeaseObtainedTime`) and the unchanged `DhcpInfo.LeaseExpires`.
+- The complete `PackageReleaseNotes` in section 1 include the adapter inventory changes, the original DHCP lease acquisition and `DhcpInfo.LeaseRenewed`.
