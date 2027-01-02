@@ -21,6 +21,7 @@ public enum NetworkOperation
 public interface INetworkElevationProvider
 {
     bool IsEnabled { get; }
+    /// <summary>Operations this provider can forward. This list does not add platform support.</summary>
     IReadOnlySet<NetworkOperation> SupportedOperations { get; }
     Task<TResult> ExecuteAsync<TRequest, TResult>(
         NetworkOperation operation,

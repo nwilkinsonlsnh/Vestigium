@@ -5,9 +5,9 @@
     <AssemblyName>Vestigium.Helpers.Network</AssemblyName>
     <Description>Workstation inventory and protocol jobs for diagnostic hosts. Logging via Vestigium.Logging. Campaign stats via Vestigium.Helpers.Json. P95 via Analytics. Share probes via FileIo. OUI lookup is a caller URL. The embedded snapshot is a stub.</Description>
     <!-- 1.4.10 adds the common-port catalog. Forward by port, reverse by name. -->
-    <Version>2.10.0</Version>
+    <Version>2.11.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <PackageReleaseNotes>PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, fixes the CA1416 compiler warning in CounterSampleEngine.cs, and fixes five intermittent failures: elevated pathping sample order, Linux route fixture isolation, the echo-series rate-window check, shared logger event 14515, and a path ping that returned Success when the caller cancelled while a reverse-DNS lookup was still blocked.</PackageReleaseNotes>
+    <PackageReleaseNotes>PR24 (2.11.0): GetActionSupport reports the DHCP and DNS actions that the operating system and its running services actually support, whether or not an elevation provider is attached. Unsupported actions return NotSupported before any privilege check. On Windows, the new DhcpInfo.LeaseRenewed reports the start of the current DHCP lease period from the registry LeaseObtainedTime, and DhcpInfo.LeaseExpires continues to report the registry LeaseTerminatesTime. The existing DhcpInfo.LeaseObtained is retained for compatibility and, on Windows, contains the same value as LeaseRenewed; it is not the first-acquisition time shown by ipconfig /all. Also fixes the Windows adapter metric and DNS cache listing, adds an ipconfig-style adapter list, and adds the node type, WINS proxy and per-adapter DNS suffix search list.</PackageReleaseNotes>
     <Authors>Vestigium</Authors>
     <Company>Wilkinson Business</Company>
     <PackageTags>network;icmp;dns;share;oui;netbios;lmhosts;ports;vestigium</PackageTags>

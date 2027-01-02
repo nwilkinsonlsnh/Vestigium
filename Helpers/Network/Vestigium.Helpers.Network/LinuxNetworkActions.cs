@@ -7,20 +7,38 @@ using System.Text.Json;
 
 namespace Vestigium.Helpers.Network;
 
+internal interface IActionSupportProbe
+{
+    bool IsServiceAvailable(string serviceName);
+    bool FileExists(string path);
+}
+
+internal sealed class DefaultActionSupportProbe : IActionSupportProbe
+{
+    public static readonly DefaultActionSupportProbe Instance = new();
+    public bool IsServiceAvailable(string serviceName) => LinuxDBus.IsServiceAvailable(serviceName);
+    public bool FileExists(string path) => File.Exists(path);
+}
+
 internal sealed class LinuxNetworkActions : INetworkActionsPlatform
 {
     public static readonly LinuxNetworkActions Instance = new();
-    private const string ResolvedVarlinkSocket = "/run/systemd/resolve/io.systemd.Resolve.Monitor";
+    internal const string ResolvedVarlinkSocket = "/run/systemd/resolve/io.systemd.Resolve.Monitor";
+    private readonly IActionSupportProbe _probe;
+
+    public LinuxNetworkActions() : this(DefaultActionSupportProbe.Instance) { }
+
+    internal LinuxNetworkActions(IActionSupportProbe probe) => _probe = probe;
 
     public bool SupportsInProcess(NetworkOperation operation) => operation != NetworkOperation.RegisterDns;
 
     public NetworkActionSupport GetSupport()
     {
-        var hasNm = LinuxDBus.HasNetworkManager();
-        var hasNd = LinuxDBus.HasNetworkd();
+        var hasNm = _probe.IsServiceAvailable(LinuxDBus.NmService);
+        var hasNd = _probe.IsServiceAvailable(LinuxDBus.NetworkdService);
         var hasDhcpMgr = hasNm || hasNd;
-        var hasResolved = LinuxDBus.HasResolved();
-        var hasVarlink = OperatingSystem.IsLinux() && File.Exists(ResolvedVarlinkSocket);
+        var hasResolved = _probe.IsServiceAvailable(LinuxDBus.ResolvedService);
+        var hasVarlink = hasResolved && _probe.FileExists(ResolvedVarlinkSocket);
 
         return new NetworkActionSupport(
             ReleaseDhcp: hasDhcpMgr,
@@ -77,7 +95,7 @@ internal sealed class LinuxNetworkActions : INetworkActionsPlatform
 
     public async Task<DnsCacheResult> GetDnsCacheAsync(CancellationToken token)
     {
-        if (!OperatingSystem.IsLinux() || !File.Exists(ResolvedVarlinkSocket))
+        if (!OperatingSystem.IsLinux() || !LinuxDBus.HasResolved() || !File.Exists(ResolvedVarlinkSocket))
             return new DnsCacheResult(NetworkActionStatus.NotSupported, [], "systemd-resolved 254 or later (io.systemd.Resolve.Monitor) is not available.");
 
         try

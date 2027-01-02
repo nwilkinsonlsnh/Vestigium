@@ -234,6 +234,20 @@ Package 2.10.0, with Vestigium.Helpers.Network.Elevated 1.7.0.
 - The echo-series limiter still allows at most 1,000 sends in any period shorter than 1 second. The internal slot hook is for tests and does not change the limit.
 - If the caller cancels a path ping while it is waiting for a blocked reverse-DNS lookup, the result status is Cancelled.
 
+
+## PR24 — Accurate Action Support and Adapter Inventory
+
+Package 2.11.0, with Vestigium.Helpers.Network.Elevated 1.7.0.
+
+- `NetworkHelper.GetActionSupport()` returns the DHCP and DNS actions that the operating system and its running services support. Attaching, enabling or disabling an elevation provider does not change the result, because elevation only supplies rights.
+- On Windows, all five actions are supported. On Linux, release and renew are supported when NetworkManager or systemd-networkd owns its D-Bus name; flush is supported when systemd-resolved owns its name; DNS cache listing is supported when systemd-resolved is present and `/run/systemd/resolve/io.systemd.Resolve.Monitor` exists; register DNS is not supported. On macOS, release is supported when `/usr/sbin/ipconfig` exists; renew and flush are supported; cache listing and register DNS are not supported.
+- An unsupported action returns `NotSupported` with the same reason as `GetActionSupport()`, before privilege routing.
+- On Windows, when the adapter registry has no `InterfaceMetric`, `Ipv4Metric` is the effective metric from `MIB_IPINTERFACE_ROW.Metric` via `GetIpInterfaceEntry`.
+- `DhcpInfo.LeaseRenewed` is the start of the current DHCP lease period. On Windows it is the registry `LeaseObtainedTime`. `DhcpInfo.LeaseExpires` stays the registry `LeaseTerminatesTime`. The existing `DhcpInfo.LeaseObtained` is retained for compatibility and, on Windows, has the same value as `LeaseRenewed`. It is not the first-acquisition time that `ipconfig /all` shows as Lease Obtained. That time is not exposed (BL-027). Last reboot is BL-028. PR24 does not call `GetAdaptersInfo`.
+- `NetworkAdapterQuery.IpConfigView` defaults to `false`. When `true`, Windows hides NDIS filter interfaces, WAN Miniports, the kernel debug adapter and other hidden interfaces, and keeps loopback and disconnected adapters. Linux and macOS lists are unchanged.
+- Windows DNS cache listing and persistent routes use the WMI namespace `\\.\root\StandardCimv2`.
+- `WorkstationNetwork.NodeType` and `WorkstationNetwork.WinsProxyEnabled`, and `NetworkAdapter.DnsSuffixSearchList`, are read from the Windows registry. Node type and WINS proxy are `null` outside Windows.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -250,3 +264,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct per-row connection readers on Windows, Linux and macOS, duplicate preservation, empty UDP states, `TcpConnectionState`, `OwnerStatus`, and updated `ListeningOnly` filtering. |
 | 1i | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR22 (2.9.0): `RouteMetric`, `InterfaceMetric`, `EffectiveMetric`, `RouteInterfaceStatus`, `InterfaceAddress`, `InterfaceAddresses`, `IsOnLink`, and `NetworkRouteQuery.ActiveOnly`. |
 | 1j | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR23 (2.10.0): unknown or unreadable adapter link speeds, adapter watch speeds, the NetworkJob progress race, the CA1416 fix in CounterSampleEngine, and five intermittent failures fixed before publishing. |
+| 1k | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR24 (2.11.0): platform action support independent of elevation, the Windows adapter metric, registry lease renewal and expiration, the ipconfig adapter view, the StandardCimv2 WMI namespace, and the node type, WINS proxy and DNS suffix search list. |

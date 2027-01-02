@@ -24,7 +24,11 @@ internal static class NetworkInventoryEngine
         {
         }
 
-        var adapters = (from nic in NetworkInterface.GetAllNetworkInterfaces() where query.IncludeDown || nic.OperationalStatus == OperationalStatus.Up where Matches(nic, query) select Map(nic)).ToList();
+        var adapters = (from nic in NetworkInterface.GetAllNetworkInterfaces()
+                        where query.IncludeDown || nic.OperationalStatus == OperationalStatus.Up
+                        where Matches(nic, query)
+                        where !query.IpConfigView || !OperatingSystem.IsWindows() || !NetworkInventoryWindows.IsHiddenFromIpConfig(nic)
+                        select Map(nic)).ToList();
         var stack = NetworkInventoryWindows.ReadStack();
         var search = MergeSearch(NetworkInventoryWindows.ReadSearchList(), adapters);
 
@@ -34,7 +38,11 @@ internal static class NetworkInventoryEngine
             DateTimeOffset.UtcNow,
             adapters,
             search,
-            stack);
+            stack)
+        {
+            NodeType = NetworkInventoryWindows.ReadNodeType(),
+            WinsProxyEnabled = NetworkInventoryWindows.ReadWinsProxyEnabled()
+        };
     }
 
     public static NetworkAdapter CaptureOne(string nameOrId)
@@ -202,27 +210,30 @@ internal static class NetworkInventoryEngine
             out var autoconfig,
             out var leaseObtained,
             out var leaseExpires);
-        var driver = NetworkInventoryWindows.ReadDriver(nic, out var physical);
-        var dhcp = ReadDhcp(nic, props, leaseObtained, leaseExpires);
+        if (OperatingSystem.IsWindows() && metric is null && index is > 0)
+            metric = NetworkWindowsTables.ReadWindowsInterfaceMetric(2, index.Value);
 
-        if (OperatingSystem.IsLinux())
+        var driver = NetworkInventoryWindows.ReadDriver(nic, out var physical);
+        var dhcp = ReadDhcp(nic, props, leaseObtained, leaseExpires) with { LeaseRenewed = leaseObtained };
+
+        if (OperatingSystem.IsLinux() && NetworkInventoryWindows.LeaseValueOverrideForTests is null)
         {
             var dbus = LinuxDBus.TryReadAdapterDhcp(nic.Name, index);
             if (dbus is not null)
             {
-                dhcp = dbus.Dhcp;
+                dhcp = dbus.Dhcp with { LeaseRenewed = dbus.Dhcp.LeaseObtained };
                 if (dns.Length == 0 && dbus.DnsServers.Count > 0)
                     dns = dbus.DnsServers.ToArray();
                 if (suffix is null && dbus.DnsSuffix is not null)
                     suffix = dbus.DnsSuffix;
             }
         }
-        else if (OperatingSystem.IsMacOS())
+        else if (OperatingSystem.IsMacOS() && NetworkInventoryWindows.LeaseValueOverrideForTests is null)
         {
             var macDhcp = MacSystemConfiguration.TryReadAdapterDhcp(nic.Name);
             if (macDhcp is not null)
             {
-                dhcp = macDhcp.Dhcp;
+                dhcp = macDhcp.Dhcp with { LeaseRenewed = macDhcp.Dhcp.LeaseObtained };
                 if (dns.Length == 0 && macDhcp.DnsServers.Count > 0)
                     dns = macDhcp.DnsServers.ToArray();
                 if (suffix is null && macDhcp.DnsSuffix is not null)
@@ -268,7 +279,7 @@ internal static class NetworkInventoryEngine
                 dns = fallbackDns.ToArray();
         }
 
-        return new NetworkAdapter(
+        var adapter = new NetworkAdapter(
             nic.Id,
             nic.Name,
             nic.Description,
@@ -294,6 +305,7 @@ internal static class NetworkInventoryEngine
             driver,
             Supports(nic, NetworkInterfaceComponent.IPv4),
             Supports(nic, NetworkInterfaceComponent.IPv6));
+        return adapter with { DnsSuffixSearchList = NetworkInventoryWindows.ReadAdapterSearchList(nic.Id) };
     }
 
     private static bool Supports(NetworkInterface nic, NetworkInterfaceComponent component)

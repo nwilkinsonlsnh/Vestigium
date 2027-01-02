@@ -5,6 +5,36 @@ namespace Vestigium.Helpers.Network;
 internal static class NetworkActionsEngine
 {
     private static readonly AsyncLocal<INetworkActionsPlatform?> TestOverride = new();
+    private static readonly AsyncLocal<Func<string, NetworkAdapter>?> AdapterLookupOverride = new();
+
+    private static NetworkAdapter LookupAdapter(string name)
+        => (AdapterLookupOverride.Value ?? NetworkInventoryEngine.CaptureOne)(name);
+
+    /// <summary>Test seam for the DHCP adapter lookup. Production uses <see cref="NetworkInventoryEngine.CaptureOne"/>.</summary>
+    internal static IDisposable UseAdapterLookupForTests(Func<string, NetworkAdapter> lookup)
+    {
+        var previous = AdapterLookupOverride.Value;
+        AdapterLookupOverride.Value = lookup;
+        return new LookupScope(previous);
+    }
+
+    private sealed class LookupScope(Func<string, NetworkAdapter>? previous) : IDisposable
+    {
+        public void Dispose() => AdapterLookupOverride.Value = previous;
+    }
+
+    internal static (bool Supported, string? Reason) SupportOf(NetworkActionSupport support, NetworkOperation operation) => operation switch
+    {
+        NetworkOperation.ReleaseDhcp => (support.ReleaseDhcp, support.ReleaseDhcpReason),
+        NetworkOperation.RenewDhcp => (support.RenewDhcp, support.RenewDhcpReason),
+        NetworkOperation.FlushDnsCache => (support.FlushDnsCache, support.FlushDnsCacheReason),
+        NetworkOperation.GetDnsCache => (support.GetDnsCache, support.GetDnsCacheReason),
+        NetworkOperation.RegisterDns => (support.RegisterDns, support.RegisterDnsReason),
+        _ => (false, "Unsupported OS.")
+    };
+
+    private static string ReasonOf(INetworkActionsPlatform platform, NetworkOperation operation)
+        => SupportOf(platform.GetSupport(), operation).Reason ?? "Not supported.";
 
     public static INetworkActionsPlatform Current =>
         TestOverride.Value ?? NetworkPlatform.Dispatch<INetworkActionsPlatform>(
@@ -28,14 +58,21 @@ internal static class NetworkActionsEngine
     public static async Task<NetworkActionResult> ReleaseDhcpAsync(string adapterName, CancellationToken token)
     {
         var name = HelperGuard.NotBlank(adapterName, nameof(adapterName)).Trim();
-        var adapter = NetworkInventoryEngine.CaptureOne(name);
+        var adapter = LookupAdapter(name);
         if (adapter.Dhcp.IsEnabled == false)
             return new NetworkActionResult(NetworkActionStatus.NotApplicable, adapter.Name, "DHCP is not enabled on this adapter.");
 
         var platform = Current;
+        if (!SupportOf(platform.GetSupport(), NetworkOperation.ReleaseDhcp).Supported)
+            return new NetworkActionResult(NetworkActionStatus.NotSupported, adapter.Name, ReasonOf(platform, NetworkOperation.ReleaseDhcp));
         var route = NetworkElevation.Route(NetworkOperation.ReleaseDhcp, platform.SupportsInProcess(NetworkOperation.ReleaseDhcp));
         if (route == ElevationRoute.BlockedDisabled)
+        {
+            var provider = NetworkElevation.Current;
+            if (provider is { IsEnabled: true } && !platform.SupportsInProcess(NetworkOperation.ReleaseDhcp))
+                return new NetworkActionResult(NetworkActionStatus.NeedsElevation, adapter.Name, "macOS DHCP release requires Vestigium.Helpers.Network.Elevated. Attach it and run 'enable' to elevate.");
             return new NetworkActionResult(NetworkActionStatus.NeedsElevation, adapter.Name, "Privileged mode is required. Run 'enable' to elevate.");
+        }
         if (route == ElevationRoute.UseProvider)
             return await NetworkElevation.Current!.ExecuteAsync<DhcpActionElevationRequest, NetworkActionResult>(
                 NetworkOperation.ReleaseDhcp, new DhcpActionElevationRequest(adapter.Name), null, token).ConfigureAwait(false);
@@ -46,11 +83,13 @@ internal static class NetworkActionsEngine
     public static async Task<NetworkActionResult> RenewDhcpAsync(string adapterName, CancellationToken token)
     {
         var name = HelperGuard.NotBlank(adapterName, nameof(adapterName)).Trim();
-        var adapter = NetworkInventoryEngine.CaptureOne(name);
+        var adapter = LookupAdapter(name);
         if (adapter.Dhcp.IsEnabled == false)
             return new NetworkActionResult(NetworkActionStatus.NotApplicable, adapter.Name, "DHCP is not enabled on this adapter.");
 
         var platform = Current;
+        if (!SupportOf(platform.GetSupport(), NetworkOperation.RenewDhcp).Supported)
+            return new NetworkActionResult(NetworkActionStatus.NotSupported, adapter.Name, ReasonOf(platform, NetworkOperation.RenewDhcp));
         var route = NetworkElevation.Route(NetworkOperation.RenewDhcp, platform.SupportsInProcess(NetworkOperation.RenewDhcp));
         if (route == ElevationRoute.BlockedDisabled)
             return new NetworkActionResult(NetworkActionStatus.NeedsElevation, adapter.Name, "Privileged mode is required. Run 'enable' to elevate.");
@@ -64,6 +103,8 @@ internal static class NetworkActionsEngine
     public static async Task<NetworkActionResult> FlushDnsCacheAsync(CancellationToken token)
     {
         var platform = Current;
+        if (!SupportOf(platform.GetSupport(), NetworkOperation.FlushDnsCache).Supported)
+            return new NetworkActionResult(NetworkActionStatus.NotSupported, null, ReasonOf(platform, NetworkOperation.FlushDnsCache));
         var route = NetworkElevation.Route(NetworkOperation.FlushDnsCache, platform.SupportsInProcess(NetworkOperation.FlushDnsCache));
         if (route == ElevationRoute.BlockedDisabled)
             return new NetworkActionResult(NetworkActionStatus.NeedsElevation, null, "Privileged mode is required. Run 'enable' to elevate.");
@@ -77,6 +118,8 @@ internal static class NetworkActionsEngine
     public static async Task<DnsCacheResult> GetDnsCacheAsync(CancellationToken token)
     {
         var platform = Current;
+        if (!SupportOf(platform.GetSupport(), NetworkOperation.GetDnsCache).Supported)
+            return new DnsCacheResult(NetworkActionStatus.NotSupported, [], ReasonOf(platform, NetworkOperation.GetDnsCache));
         // R-72 / R-80 / Q-12: GetDnsCache runs in-process without rights where allowed (Windows).
         // Only if the system refuses the read (NeedsElevation, e.g. Linux systemd-resolved) do we consult the elevation provider.
         var direct = await platform.GetDnsCacheAsync(token).ConfigureAwait(false);
@@ -94,11 +137,8 @@ internal static class NetworkActionsEngine
     public static async Task<NetworkActionResult> RegisterDnsAsync(CancellationToken token)
     {
         var platform = Current;
-        if (!platform.SupportsInProcess(NetworkOperation.RegisterDns)
-            && !(NetworkElevation.Current?.SupportedOperations.Contains(NetworkOperation.RegisterDns) ?? false))
-        {
-            return await platform.RegisterDnsAsync(token).ConfigureAwait(false);
-        }
+        if (!SupportOf(platform.GetSupport(), NetworkOperation.RegisterDns).Supported)
+            return new NetworkActionResult(NetworkActionStatus.NotSupported, null, ReasonOf(platform, NetworkOperation.RegisterDns));
 
         var route = NetworkElevation.Route(NetworkOperation.RegisterDns, platform.SupportsInProcess(NetworkOperation.RegisterDns));
         if (route == ElevationRoute.BlockedDisabled)
@@ -111,27 +151,7 @@ internal static class NetworkActionsEngine
     }
 
     public static NetworkActionSupport GetActionSupport()
-    {
-        var baseSupport = Current.GetSupport();
-        var provider = NetworkElevation.Current;
-        if (provider is null)
-            return baseSupport;
-
-        var ops = provider.SupportedOperations;
-        return baseSupport with
-        {
-            ReleaseDhcp = baseSupport.ReleaseDhcp || ops.Contains(NetworkOperation.ReleaseDhcp),
-            ReleaseDhcpReason = baseSupport.ReleaseDhcp || ops.Contains(NetworkOperation.ReleaseDhcp) ? null : baseSupport.ReleaseDhcpReason,
-            RenewDhcp = baseSupport.RenewDhcp || ops.Contains(NetworkOperation.RenewDhcp),
-            RenewDhcpReason = baseSupport.RenewDhcp || ops.Contains(NetworkOperation.RenewDhcp) ? null : baseSupport.RenewDhcpReason,
-            FlushDnsCache = baseSupport.FlushDnsCache || ops.Contains(NetworkOperation.FlushDnsCache),
-            FlushDnsCacheReason = baseSupport.FlushDnsCache || ops.Contains(NetworkOperation.FlushDnsCache) ? null : baseSupport.FlushDnsCacheReason,
-            GetDnsCache = baseSupport.GetDnsCache || ops.Contains(NetworkOperation.GetDnsCache),
-            GetDnsCacheReason = baseSupport.GetDnsCache || ops.Contains(NetworkOperation.GetDnsCache) ? null : baseSupport.GetDnsCacheReason,
-            RegisterDns = baseSupport.RegisterDns || ops.Contains(NetworkOperation.RegisterDns),
-            RegisterDnsReason = baseSupport.RegisterDns || ops.Contains(NetworkOperation.RegisterDns) ? null : baseSupport.RegisterDnsReason
-        };
-    }
+        => Current.GetSupport();
 }
 
 public static partial class NetworkHelper
@@ -153,6 +173,10 @@ public static partial class NetworkHelper
     public static Task<NetworkActionResult> RegisterDnsAsync(CancellationToken cancellationToken = default)
         => NetworkActionsEngine.RegisterDnsAsync(cancellationToken);
 
+    /// <summary>
+    /// Reports the DHCP and DNS actions the operating system and its running services support.
+    /// Elevation only supplies rights; attaching or enabling an elevation provider does not change this result.
+    /// </summary>
     public static NetworkActionSupport GetActionSupport()
         => NetworkActionsEngine.GetActionSupport();
 }

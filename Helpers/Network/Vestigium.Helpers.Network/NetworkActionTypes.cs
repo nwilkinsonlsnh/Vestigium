@@ -25,6 +25,10 @@ public sealed record DnsCacheResult(
     IReadOnlyList<DnsCacheEntry> Entries,
     string? Detail);
 
+/// <summary>
+/// Which DHCP and DNS actions the operating system and its running services support.
+/// The result does not depend on elevation or on an attached elevation provider.
+/// </summary>
 public sealed record NetworkActionSupport(
     bool ReleaseDhcp,
     bool RenewDhcp,

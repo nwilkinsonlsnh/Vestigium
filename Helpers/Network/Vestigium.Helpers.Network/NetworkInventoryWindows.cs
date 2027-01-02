@@ -12,6 +12,13 @@ internal static class NetworkInventoryWindows
     private const string NetClass = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}";
     private const string TcpipParameters = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters";
     private const int NcfPhysical = 0x4;
+    private const int NcfHidden = 0x8;
+    private const int NcfFilter = 0x400;
+    private static readonly HashSet<string> WanMiniportComponents = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ms_l2tp", "ms_pptp", "ms_pppoe", "ms_sstp", "ms_agilevpn",
+        "ms_ndiswan", "ms_ndiswanip", "ms_ndiswanipv6", "ms_ndiswanbh"
+    };
 
     public static IReadOnlyList<string> ReadSearchList()
     {
@@ -85,6 +92,9 @@ internal static class NetworkInventoryWindows
         }
     }
 
+    /// <summary>Test seam: when set, supplies registry lease DWORDs by adapter id and value name.</summary>
+    internal static Func<string, string, int?>? LeaseValueOverrideForTests;
+
     public static void ReadInterface(
         NetworkInterface nic,
         out int? metric,
@@ -98,10 +108,22 @@ internal static class NetworkInventoryWindows
         autoconfig = null;
         leaseObtained = null;
         leaseExpires = null;
-        if (!OperatingSystem.IsWindows())
+        if (LeaseValueOverrideForTests is { } fake)
+        {
+            leaseObtained = LeaseTimeFromRegistryValue(fake(nic.Id, "LeaseObtainedTime"));
+            leaseExpires = LeaseTimeFromRegistryValue(fake(nic.Id, "LeaseTerminatesTime"));
+            if (!OperatingSystem.IsWindows())
+                return;
+        }
+        else if (!OperatingSystem.IsWindows())
             return;
 
         ReadInterfaceWindows(nic, out metric, out metricIsAutomatic, out autoconfig, out leaseObtained, out leaseExpires);
+        if (LeaseValueOverrideForTests is { } fakeAgain)
+        {
+            leaseObtained = LeaseTimeFromRegistryValue(fakeAgain(nic.Id, "LeaseObtainedTime"));
+            leaseExpires = LeaseTimeFromRegistryValue(fakeAgain(nic.Id, "LeaseTerminatesTime"));
+        }
     }
 
     [SupportedOSPlatform("windows")]
@@ -233,6 +255,146 @@ internal static class NetworkInventoryWindows
     }
 
     [SupportedOSPlatform("windows")]
+    internal static IReadOnlyList<string> ChooseSearchList(string? manual, string? dhcp)
+    {
+        var chosen = !string.IsNullOrWhiteSpace(manual) ? manual : dhcp;
+        return SplitList(chosen);
+    }
+
+    public static IReadOnlyList<string> ReadAdapterSearchList(string id)
+    {
+        if (!OperatingSystem.IsWindows())
+            return [];
+        return ReadAdapterSearchListWindows(id);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static IReadOnlyList<string> ReadAdapterSearchListWindows(string id)
+    {
+        try
+        {
+            var path = $@"{TcpipParameters}\Interfaces\{id.Trim()}";
+            using var key = Registry.LocalMachine.OpenSubKey(path);
+            if (key is null)
+                return [];
+            return ChooseSearchList(key.GetValue("SearchList") as string, key.GetValue("DhcpDomainSearchList") as string);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            return [];
+        }
+    }
+
+    internal static string? NodeTypeName(int? code) => code switch
+    {
+        1 => "Broadcast",
+        2 => "Peer-Peer",
+        4 => "Mixed",
+        8 => "Hybrid",
+        null => "Hybrid",
+        _ => null
+    };
+
+    public static string? ReadNodeType()
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+        return ReadNodeTypeWindows();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static string? ReadNodeTypeWindows()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\NetBT\Parameters");
+            return NodeTypeName(ReadNodeCode(key));
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            return null;
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static int? ReadNodeCode(RegistryKey? key)
+    {
+        if (key?.GetValue("NodeType") is int node)
+            return node;
+        if (key?.GetValue("DhcpNodeType") is int dhcp)
+            return dhcp;
+        return null;
+    }
+
+    public static bool? ReadWinsProxyEnabled()
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+        return ReadWinsProxyEnabledWindows();
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool? ReadWinsProxyEnabledWindows()
+    {
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\NetBT\Parameters");
+            if (key is null)
+                return null;
+            var value = ReadDword(key, "EnableProxy");
+            return value is null ? false : value != 0;
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            return null;
+        }
+    }
+
+    public static bool IsHiddenFromIpConfig(NetworkInterface nic)
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+        if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback)
+            return false;
+        return IsHiddenFromIpConfigWindows(nic);
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static bool IsHiddenFromIpConfigWindows(NetworkInterface nic)
+    {
+        try
+        {
+            using var root = Registry.LocalMachine.OpenSubKey(NetClass);
+            if (root is null)
+                return false;
+            foreach (var name in root.GetSubKeyNames())
+            {
+                if (name.Length == 0 || !char.IsDigit(name[0]))
+                    continue;
+                using var key = root.OpenSubKey(name);
+                if (key is null)
+                    continue;
+                var instance = key.GetValue("NetCfgInstanceId") as string;
+                if (string.IsNullOrWhiteSpace(instance) || !string.Equals(instance, nic.Id, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                var characteristics = ReadDword(key, "Characteristics") ?? 0;
+                if ((characteristics & (NcfHidden | NcfFilter)) != 0)
+                    return true;
+                var component = (key.GetValue("ComponentId") as string)?.Trim() ?? "";
+                if (component.Equals("kdnic", StringComparison.OrdinalIgnoreCase))
+                    return true;
+                if (WanMiniportComponents.Contains(component))
+                    return true;
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+        }
+        return false;
+    }
+
+    [SupportedOSPlatform("windows")]
     private static int? ReadDword(RegistryKey key, string name)
         => key.GetValue(name) is int value ? value : null;
 
@@ -247,6 +409,11 @@ internal static class NetworkInventoryWindows
     private static DateTimeOffset? ReadLeaseTime(RegistryKey key, string name)
     {
         var raw = key.GetValue(name);
+        return LeaseTimeFromRegistryValue(raw);
+    }
+
+    internal static DateTimeOffset? LeaseTimeFromRegistryValue(object? raw)
+    {
         if (raw is not int dword || dword <= 0)
             return null;
 
