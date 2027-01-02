@@ -9,7 +9,7 @@ public sealed class PathpingBindTests
     {
         var root = Find("IcmpTraceEngine.cs");
         var src = File.ReadAllText(root);
-        Assert.Contains("EgressBind.Apply(socket, interfaceIndex, sourceAddress)", src, StringComparison.Ordinal);
+        Assert.Contains("EgressBind.Apply(udp, interfaceIndex, sourceAddress)", src, StringComparison.Ordinal);
         Assert.Contains("int interfaceIndex = 0", src, StringComparison.Ordinal);
     }
 
@@ -18,7 +18,9 @@ public sealed class PathpingBindTests
     {
         var root = Find("PathpingEngine.cs");
         var src = File.ReadAllText(root);
-        Assert.Contains("UdpProbeAsync(hop.Address, timeoutMs, 64, i, token, options.Family, options.InterfaceIndex, options.SourceAddress)", src, StringComparison.Ordinal);
+        Assert.Contains("UdpProbeCoreAsync(targetIp, timeoutMs, hop.Ttl, i, options.InterfaceIndex, options.SourceAddress, runToken)", src, StringComparison.Ordinal);
+        var udp = File.ReadAllText(Find("IcmpTraceEngine.cs"));
+        Assert.Contains("EgressBind.Apply(udp, interfaceIndex, sourceAddress)", udp, StringComparison.Ordinal);
     }
 
     [Fact]

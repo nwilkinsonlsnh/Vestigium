@@ -1,0 +1,98 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Vestigium.Helpers.Network.Elevated</RootNamespace>
+    <AssemblyName>Vestigium.Helpers.Network.Elevated</AssemblyName>
+    <Description>Cross-platform elevated network helper for Vestigium.Helpers.Network. Runs allow-listed privileged network operations in a short-lived elevated helper process over a peer-verified local channel.</Description>
+    <Version>1.7.0</Version>
+    <PackageId>Vestigium.Helpers.Network.Elevated</PackageId>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReleaseNotes>PR22 (1.7.0): Rebuilt with Vestigium.Helpers.Network 2.9.0.</PackageReleaseNotes>
+    <Authors>Vestigium</Authors>
+    <Company>Wilkinson Business</Company>
+    <PackageTags>network;elevated;uac;sudo;icmp;trace;dhcp;dns;vestigium</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageProjectUrl>https://github.com/nwilkinsonlsnh/Vestigium</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/nwilkinsonlsnh/Vestigium</RepositoryUrl>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <IsPackable>true</IsPackable>
+    <DebugType>embedded</DebugType>
+    <DebugSymbols>true</DebugSymbols>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Vestigium.Helpers.Network.Elevated.Host" />
+    <InternalsVisibleTo Include="Vestigium.Helpers.Network.Elevated.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Vestigium.Helpers.Network\Vestigium.Helpers.Network.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="build\Vestigium.Helpers.Network.Elevated.targets" Pack="true" PackagePath="build\Vestigium.Helpers.Network.Elevated.targets" />
+    <None Include="build\Vestigium.Helpers.Network.Elevated.targets" Pack="true" PackagePath="buildTransitive\Vestigium.Helpers.Network.Elevated.targets" />
+    <None Include="README.md" Pack="true" PackagePath="\" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <_ElevatedHostRid Include="win-x64" />
+    <_ElevatedHostRid Include="win-arm64" />
+    <_ElevatedHostRid Include="linux-x64" />
+    <_ElevatedHostRid Include="linux-arm64" />
+    <_ElevatedHostRid Include="osx-x64" />
+    <_ElevatedHostRid Include="osx-arm64" />
+  </ItemGroup>
+
+  <Target Name="PackElevatedHost" BeforeTargets="_GetPackageFiles">
+    <PropertyGroup>
+      <_ElevatedHostProject>$(MSBuildThisFileDirectory)..\Vestigium.Helpers.Network.Elevated.Host\Vestigium.Helpers.Network.Elevated.Host.csproj</_ElevatedHostProject>
+      <_ElevatedPublishRoot>$(MSBuildProjectDirectory)\$(IntermediateOutputPath)elevated-host-publish</_ElevatedPublishRoot>
+    </PropertyGroup>
+
+    <RemoveDir Directories="$(_ElevatedPublishRoot)" />
+
+    <MSBuild Projects="$(_ElevatedHostProject)"
+             Targets="Restore"
+             Properties="Configuration=$(Configuration);EnableWindowsTargeting=true"
+             RemoveProperties="TargetFramework;RuntimeIdentifier" />
+
+    <MSBuild Projects="$(_ElevatedHostProject)"
+             Targets="Publish"
+             Properties="Configuration=$(Configuration);RuntimeIdentifier=%(_ElevatedHostRid.Identity);SelfContained=false;PublishDir=$(_ElevatedPublishRoot)\%(_ElevatedHostRid.Identity)\;DebugType=embedded;DebugSymbols=true;EnableWindowsTargeting=true"
+             RemoveProperties="TargetFramework" />
+
+    <ItemGroup>
+      <_ElevatedHostFiles_WinX64 Include="$(_ElevatedPublishRoot)\win-x64\**\*" Exclude="$(_ElevatedPublishRoot)\win-x64\**\*.pdb" />
+      <_ElevatedHostFiles_WinArm64 Include="$(_ElevatedPublishRoot)\win-arm64\**\*" Exclude="$(_ElevatedPublishRoot)\win-arm64\**\*.pdb" />
+      <_ElevatedHostFiles_LinuxX64 Include="$(_ElevatedPublishRoot)\linux-x64\**\*" Exclude="$(_ElevatedPublishRoot)\linux-x64\**\*.pdb" />
+      <_ElevatedHostFiles_LinuxArm64 Include="$(_ElevatedPublishRoot)\linux-arm64\**\*" Exclude="$(_ElevatedPublishRoot)\linux-arm64\**\*.pdb" />
+      <_ElevatedHostFiles_OsxX64 Include="$(_ElevatedPublishRoot)\osx-x64\**\*" Exclude="$(_ElevatedPublishRoot)\osx-x64\**\*.pdb" />
+      <_ElevatedHostFiles_OsxArm64 Include="$(_ElevatedPublishRoot)\osx-arm64\**\*" Exclude="$(_ElevatedPublishRoot)\osx-arm64\**\*.pdb" />
+
+      <_PackageFiles Include="@(_ElevatedHostFiles_WinX64)">
+        <PackagePath>tools/win-x64/%(RecursiveDir)%(Filename)%(Extension)</PackagePath>
+      </_PackageFiles>
+      <_PackageFiles Include="@(_ElevatedHostFiles_WinArm64)">
+        <PackagePath>tools/win-arm64/%(RecursiveDir)%(Filename)%(Extension)</PackagePath>
+      </_PackageFiles>
+      <_PackageFiles Include="@(_ElevatedHostFiles_LinuxX64)">
+        <PackagePath>tools/linux-x64/%(RecursiveDir)%(Filename)%(Extension)</PackagePath>
+      </_PackageFiles>
+      <_PackageFiles Include="@(_ElevatedHostFiles_LinuxArm64)">
+        <PackagePath>tools/linux-arm64/%(RecursiveDir)%(Filename)%(Extension)</PackagePath>
+      </_PackageFiles>
+      <_PackageFiles Include="@(_ElevatedHostFiles_OsxX64)">
+        <PackagePath>tools/osx-x64/%(RecursiveDir)%(Filename)%(Extension)</PackagePath>
+      </_PackageFiles>
+      <_PackageFiles Include="@(_ElevatedHostFiles_OsxArm64)">
+        <PackagePath>tools/osx-arm64/%(RecursiveDir)%(Filename)%(Extension)</PackagePath>
+      </_PackageFiles>
+    </ItemGroup>
+
+    <Message Importance="high" Text="Packed Vestigium.Helpers.Network.Elevated.Host for 6 RIDs into tools/&lt;rid&gt;/." />
+  </Target>
+</Project>

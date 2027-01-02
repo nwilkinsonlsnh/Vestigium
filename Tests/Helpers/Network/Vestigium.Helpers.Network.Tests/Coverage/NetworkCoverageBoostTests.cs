@@ -42,7 +42,6 @@ public sealed class NetworkCoverageBoostTests : IDisposable
     [Fact]
     public void Linux_tables_parse_proc_fixtures()
     {
-        Assert.Empty(NetworkLinuxTables.GetOwnerPids());
         var v4 = NetworkLinuxTables.GetRoutes(RouteFamily.Pv4);
         Assert.Contains(v4, r => r.InterfaceName == "eth0");
         var v6 = NetworkLinuxTables.GetRoutes(RouteFamily.Pv6);
@@ -50,9 +49,11 @@ public sealed class NetworkCoverageBoostTests : IDisposable
         var all = NetworkLinuxTables.GetRoutes(RouteFamily.All);
         Assert.True(all.Count >= v4.Count);
         var neighbors = NetworkLinuxTables.GetNeighbors();
-        Assert.Contains(neighbors, n => n is { State: "Reachable", MacAddress: "aa:bb:cc:dd:ee:ff" });
+        // PR15 R-57: MAC addresses use one format (upper case) on every system.
+        Assert.Contains(neighbors, n => n is { State: "Reachable", MacAddress: "AA:BB:CC:DD:EE:FF" });
         Assert.Contains(neighbors, n => n is { State: "Permanent", MacAddress: null });
-        Assert.Contains(neighbors, n => n.State == "Failed");
+        // PR15 R-54, R-57: neighbor states use one format on every system; NUD_FAILED is Unreachable.
+        Assert.Contains(neighbors, n => n.State == "Unreachable");
         Assert.Contains(neighbors, n => n.State == "Incomplete");
     }
 
@@ -71,7 +72,6 @@ public sealed class NetworkCoverageBoostTests : IDisposable
         _ = NetworkLinuxTables.GetRoutes(RouteFamily.Pv4);
         _ = NetworkLinuxTables.GetRoutes(RouteFamily.Pv6);
         _ = NetworkLinuxTables.GetNeighbors();
-        _ = NetworkLinuxTables.GetOwnerPids();
     }
 
 

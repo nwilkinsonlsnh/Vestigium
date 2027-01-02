@@ -24,7 +24,7 @@ public sealed class PathpingTests
         Assert.Throws<ArgumentOutOfRangeException>(() =>
             NetworkHelper.Pathping("127.0.0.1", new PathpingOptions { SamplesPerHop = 0 }));
         Assert.Throws<ArgumentOutOfRangeException>(() =>
-            NetworkHelper.Pathping("127.0.0.1", new PathpingOptions { SamplesPerHop = 101 }));
+            NetworkHelper.Pathping("127.0.0.1", new PathpingOptions { SamplesPerHop = 1001 }));
     }
 
     [Fact]
@@ -47,7 +47,7 @@ public sealed class PathpingTests
         var rows = PathpingEngine.ApplyLinkLoss(hops);
         Assert.Equal(20, rows[0].LinkLossPercent);
         Assert.Equal(0, rows[1].LinkLossPercent);
-        Assert.Equal(0, rows[2].LinkLossPercent);
+        Assert.Null(rows[2].LinkLossPercent);
     }
 
     [Fact]

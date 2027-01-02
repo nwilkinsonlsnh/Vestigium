@@ -51,6 +51,7 @@ These are the non-obvious edges. Everything else is independent.
 | FSO Json/Xml/Csv/ClosedXml | FileIo | Collision and unique-name policy is FileIo's. Document helpers do not invent a second one. |
 | Services | Logging | `ServicesCatalog.Register` is host-only, during `Initialize`. |
 | PerfMon probes | PerfMon | Shared SampleJob / CounterSet live in the core; Cpu/Disk/Gpu/Memory/Network/PageFile are the probes. |
+| Network.Elevated | Network | Cross-platform elevated network helper; plugs into `INetworkElevationProvider` without a reverse dependency. |
 | Network.RawSocket | Network | Raw TCP SYN scan is a separate package. It does not fall back to a connect scan. |
 
 ## Hosts (not in the solution yet)

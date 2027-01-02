@@ -4,7 +4,9 @@ public enum DnsProbeStatus
 {
     Answered,
     Refused,
-    TimedOut
+    TimedOut,
+    ServFail,
+    Failed
 }
 
 public sealed record DnsProbeResult(

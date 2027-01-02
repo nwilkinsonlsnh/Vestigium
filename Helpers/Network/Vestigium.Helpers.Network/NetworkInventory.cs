@@ -3,6 +3,11 @@ using System.Net.Sockets;
 
 namespace Vestigium.Helpers.Network;
 
+/// <summary>
+/// NetBIOS over TCP/IP state of one adapter.
+/// On Windows the reader returns the effective state: primarily <c>IP_ADAPTER_NETBIOS_OVER_TCPIP_ENABLED</c>,
+/// otherwise the registry NetBIOS options. <see cref="Default"/> is retained for compatibility and is no longer returned by the Windows reader.
+/// </summary>
 public enum NetbiosOverTcp
 {
     Unknown = 0,
@@ -18,11 +23,33 @@ public sealed record UnicastAddress(
     string? SubnetMask,
     bool IsDhcpAssigned);
 
+/// <summary>DHCP state of one adapter.</summary>
+/// <param name="IsEnabled">Whether DHCP is enabled, or <c>null</c> when unknown.</param>
+/// <param name="Server">
+/// The DHCP server, or <c>null</c> when unknown.
+/// On Windows the .NET DHCP server is used first. If it is missing and DHCP is not disabled, the <c>GetAdaptersAddresses</c> <c>Dhcpv4Server</c> is used.
+/// If that is also missing, the registry <c>DhcpServer</c> is used only when the interface is up, <c>EnableDHCP</c> is 1,
+/// and <c>DhcpIPAddress</c> is a current IPv4 unicast address outside 169.254.0.0/16. The gateway and DNS servers are never substituted.
+/// </param>
+/// <param name="LeaseObtained">
+/// The start of the current DHCP lease period. On Windows this is the registry <c>LeaseObtainedTime</c>:
+/// the last renewal, or the initial grant if the lease has not been renewed. It equals <see cref="LeaseRenewed"/>.
+/// It is retained for compatibility and is not the first-acquisition time that <c>ipconfig /all</c> shows as "Lease Obtained".
+/// </param>
+/// <param name="LeaseExpires">When the current DHCP lease expires. On Windows this is the registry <c>LeaseTerminatesTime</c>.</param>
 public sealed record DhcpInfo(
     bool? IsEnabled,
     string? Server,
     DateTimeOffset? LeaseObtained,
-    DateTimeOffset? LeaseExpires);
+    DateTimeOffset? LeaseExpires)
+{
+    /// <summary>
+    /// The start of the current DHCP lease period: the last renewal, or the initial grant if the lease has not been renewed.
+    /// On Windows this is the registry <c>LeaseObtainedTime</c>, the same value as <see cref="LeaseObtained"/>.
+    /// On Linux and macOS it is the same lease-start value as <see cref="LeaseObtained"/>. <c>null</c> when unknown.
+    /// </summary>
+    public DateTimeOffset? LeaseRenewed { get; init; }
+}
 
 public sealed record AdapterDriver(
     string? Provider,
@@ -36,6 +63,7 @@ public sealed record AdapterDriver(
 /// <summary>
 /// Local inventory row. <see cref="Mtu"/> is the interface MTU from the stack when it exposes one.
 /// Remote frame size is <see cref="PathMtuResult.LargestPayload"/>, not this field.
+/// <see cref="SpeedBitsPerSecond"/> is the link speed in bits per second, or <c>null</c> when the speed is unknown or cannot be read.
 /// </summary>
 public sealed record NetworkAdapter(
     string Id,
@@ -64,6 +92,12 @@ public sealed record NetworkAdapter(
     bool SupportsIpv4,
     bool SupportsIpv6)
 {
+    /// <summary>
+    /// The connection-specific DNS suffix search list of this adapter.
+    /// On Windows, the adapter <c>SearchList</c> when set, otherwise its <c>DhcpDomainSearchList</c>. Empty when neither is set.
+    /// </summary>
+    public IReadOnlyList<string> DnsSuffixSearchList { get; init; } = [];
+
     public bool IpEnabled => SupportsIpv4 || SupportsIpv6;
 
     public bool HasIpv4Unicast =>
@@ -89,10 +123,30 @@ public sealed record WorkstationNetwork(
     DateTimeOffset CapturedUtc,
     IReadOnlyList<NetworkAdapter> Adapters,
     IReadOnlyList<string> DnsSuffixSearchList,
-    TcpipStackInfo? Stack);
+    TcpipStackInfo? Stack)
+{
+    /// <summary>
+    /// The NetBIOS node type in the words <c>ipconfig /all</c> uses: Broadcast, Peer-Peer, Mixed or Hybrid.
+    /// <c>null</c> outside Windows or when unknown.
+    /// </summary>
+    public string? NodeType { get; init; }
+
+    /// <summary>Whether the WINS proxy is enabled. <c>null</c> outside Windows or when unknown.</summary>
+    public bool? WinsProxyEnabled { get; init; }
+}
 
 public sealed record NetworkAdapterQuery(
     string? Name = null,
     string? Id = null,
     bool IncludeDown = true,
-    bool IpEnabledOnly = false);
+    bool IpEnabledOnly = false)
+{
+    /// <summary>
+    /// When <c>true</c>, return the adapters that Windows <c>ipconfig /all</c> lists.
+    /// On Windows this excludes loopback, NDIS filter interfaces, interfaces that are not bound to IP,
+    /// inactive transition tunnels, WAN Miniport interfaces, the kernel debug network adapter and other hidden interfaces.
+    /// Disconnected adapters stay. Default <c>false</c>, which keeps the full list, including loopback.
+    /// On Linux and macOS the list is unchanged.
+    /// </summary>
+    public bool IpConfigView { get; init; }
+}

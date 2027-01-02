@@ -58,6 +58,9 @@ public static partial class NetworkHelper
     public static NetworkJob<IcmpEchoResult> Ping(string target, IcmpEchoOptions? options = null)
         => IcmpEcho(target, options);
 
+    public static NetworkJob<IcmpEchoSeriesResult> IcmpEchoSeries(string target, IcmpEchoSeriesOptions? options = null)
+        => IcmpEchoSeriesEngine.Create(target, options);
+
     public static NetworkJob<IcmpTraceResult> IcmpTrace(string target, IcmpTraceOptions? options = null)
     {
         var o = options ?? new IcmpTraceOptions();
@@ -91,6 +94,15 @@ public static partial class NetworkHelper
 
     public static NetworkJob<PathMtuResult> PathMtu(string target, PathMtuOptions? options = null)
         => PathMtuEngine.Create(target, options);
+
+    /// <summary>
+    /// Resolves the outgoing local adapter and interface MTU for <paramref name="target"/> without sending an ICMP probe.
+    /// </summary>
+    public static Task<NetworkEgress?> GetEgressAsync(
+        string target,
+        NetworkEgressQuery? query = null,
+        CancellationToken cancellation = default)
+        => EgressLookup.ResolveAsync(target, query, cancellation);
 
     public static IReadOnlyList<string> GetOsDnsServers()
     {
@@ -137,11 +149,27 @@ public static partial class NetworkHelper
         return rows;
     }
 
+    public static IReadOnlyList<NetworkRoute> GetRoutes(NetworkRouteQuery query)
+    {
+        using var scope = NetworkLog.Begin(HelperLog.Subcategories.Route, nameof(GetRoutes));
+        var rows = NetworkStackEngine.GetRoutes(query);
+        NetworkLog.Success(HelperLog.Subcategories.Route, $"routes={rows.Count} family={query.Family}");
+        return rows;
+    }
+
     public static IReadOnlyList<NetworkNeighbor> GetNeighbors(RouteFamily family = RouteFamily.All)
     {
         using var scope = NetworkLog.Begin(HelperLog.Subcategories.Neighbor, nameof(GetNeighbors));
         var rows = NetworkStackEngine.GetNeighbors(family);
         NetworkLog.Success(HelperLog.Subcategories.Neighbor, $"neighbors={rows.Count} family={family}");
+        return rows;
+    }
+
+    public static IReadOnlyList<NetworkNeighbor> GetNeighbors(NetworkNeighborQuery query)
+    {
+        using var scope = NetworkLog.Begin(HelperLog.Subcategories.Neighbor, nameof(GetNeighbors));
+        var rows = NetworkStackEngine.GetNeighbors(query);
+        NetworkLog.Success(HelperLog.Subcategories.Neighbor, $"neighbors={rows.Count} family={query.Family}");
         return rows;
     }
 
@@ -196,6 +224,7 @@ public static partial class NetworkHelper
         => SubnetEngine.SplitPrefix(parentCidr, childPrefix, query);
     public static PrefixPlan SplitPrefixByCount(string parentCidr, int count, SubnetQuery? query = null)
         => SubnetEngine.SplitByCount(parentCidr, count, query);
+    [System.Runtime.CompilerServices.OverloadResolutionPriority(1)]
     public static PrefixPlan PackVlsm(string parentCidr, IReadOnlyList<int> hostNeeds, SubnetQuery? query = null)
         => SubnetEngine.PackVlsm(parentCidr, hostNeeds, query);
     public static bool Contains(string prefixCidr, string address) => SubnetEngine.Contains(prefixCidr, address);

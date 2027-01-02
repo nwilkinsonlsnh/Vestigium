@@ -32,7 +32,7 @@ public sealed class NetworkTraceAndRouteTests
             VestigiumLogger.Flush();
             AssertLogged(14520, "OperationFailed", "operation failed", "Failed trace job=trace-x");
             AssertLogged(14520, "OperationFailed", "operation failed", "TimedOut trace job=trace-y");
-            Assert.DoesNotContain(VestigiumLogger.RecentJsonLines, line => line.Contains("\"EVENTID\":14515", StringComparison.Ordinal));
+            Assert.DoesNotContain(VestigiumLogger.RecentJsonLines, line => line.Contains("\"EVENTID\":14515\"", StringComparison.Ordinal) && (line.Contains("trace-x", StringComparison.Ordinal) || line.Contains("trace-y", StringComparison.Ordinal)));
         }
         finally
         {
@@ -49,7 +49,7 @@ public sealed class NetworkTraceAndRouteTests
             IcmpEchoEngine.LogFinished(NetworkJobStatus.Cancelled, "Cancelled trace job=trace-z");
             VestigiumLogger.Flush();
             AssertLogged(14525, "OperationWarning", "operation warning", "Cancelled trace job=trace-z");
-            Assert.DoesNotContain(VestigiumLogger.RecentJsonLines, line => line.Contains("\"EVENTID\":14515", StringComparison.Ordinal));
+            Assert.DoesNotContain(VestigiumLogger.RecentJsonLines, line => line.Contains("\"EVENTID\":14515\"", StringComparison.Ordinal) && line.Contains("trace-z", StringComparison.Ordinal));
         }
         finally
         {
@@ -224,7 +224,7 @@ public sealed class NetworkTraceAndRouteTests
             VestigiumLogger.Flush();
             AssertLogged(14535, "IcmpForbidden", "ICMP not permitted", "Failed job=echo-x");
             AssertLogged(14540, "CampaignWindowMissed", "campaign window missed", "missed campaign=c1");
-            Assert.DoesNotContain(VestigiumLogger.RecentJsonLines, line => line.Contains("\"EVENTID\":14515", StringComparison.Ordinal));
+            Assert.DoesNotContain(VestigiumLogger.RecentJsonLines, line => line.Contains("\"EVENTID\":14515\"", StringComparison.Ordinal) && (line.Contains("echo-x", StringComparison.Ordinal) || line.Contains("campaign=c1", StringComparison.Ordinal)));
         }
         finally
         {

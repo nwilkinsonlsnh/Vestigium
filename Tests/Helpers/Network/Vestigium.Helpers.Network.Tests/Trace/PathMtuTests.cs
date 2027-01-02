@@ -28,7 +28,7 @@ public sealed class PathMtuTests
     {
         Assert.Equal(PathMtuOutcome.Unknown, PathMtuEngine.Classify(IcmpEchoStatus.TimedOut, "timeout"));
         Assert.Equal(PathMtuOutcome.Unknown, PathMtuEngine.Classify(IcmpEchoStatus.ProtocolForbidden, null));
-        Assert.Equal(PathMtuOutcome.TooBig, PathMtuEngine.Classify(IcmpEchoStatus.DestinationUnreachable, null));
+        Assert.Equal(PathMtuOutcome.Unknown, PathMtuEngine.Classify(IcmpEchoStatus.DestinationUnreachable, null));
         Assert.Equal(PathMtuOutcome.TooBig, PathMtuEngine.Classify(IcmpEchoStatus.Failed, "PacketTooBig"));
         Assert.Equal(PathMtuOutcome.Passed, PathMtuEngine.Classify(IcmpEchoStatus.Success, null));
     }

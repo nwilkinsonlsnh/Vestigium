@@ -89,6 +89,8 @@ Shared build: root `Directory.Build.props` sets nullable + implicit usings, inje
 | Project | Path |
 |---|---|
 | Vestigium.Helpers.Network | `Helpers/Network/Vestigium.Helpers.Network` |
+| Vestigium.Helpers.Network.Elevated | `Helpers/Network/Vestigium.Helpers.Network.Elevated` |
+| Vestigium.Helpers.Network.Elevated.Host | `Helpers/Network/Vestigium.Helpers.Network.Elevated.Host` |
 | Vestigium.Helpers.Network.RawSocket | `Helpers/Network/Vestigium.Helpers.Network.RawSocket` |
 | Vestigium.Helpers.PerfMon | `Helpers/PerfMon/Vestigium.Helpers.PerfMon` |
 | Vestigium.Helpers.PerfMon.Cpu | `Helpers/PerfMon/Vestigium.Helpers.PerfMon.Cpu` |

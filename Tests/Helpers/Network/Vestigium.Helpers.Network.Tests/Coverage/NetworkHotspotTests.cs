@@ -265,7 +265,8 @@ public sealed class NetworkHotspotTests
         Assert.Single(same.Networks);
         var byAddr = NetworkHelper.DescribePrefix("10.1.2.3", 16);
         Assert.Equal("10.1.0.0", byAddr.Network);
-        Assert.Null(byAddr.PtrHint);
+        // PR15 R-12: PtrHint is filled for every prefix.
+        Assert.Equal("1.10.in-addr.arpa", byAddr.PtrHint);
         var slash24 = NetworkHelper.DescribePrefix("172.16.9.0/24");
         Assert.Equal("9.16.172.in-addr.arpa", slash24.PtrHint);
     }

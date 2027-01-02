@@ -8,5 +8,6 @@
     <AssemblyName>Vestigium.Themes.DarkMode</AssemblyName>
     <LangVersion>latest</LangVersion>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <IsPackable>false</IsPackable>
   </PropertyGroup>
 </Project>
