@@ -1,4 +1,4 @@
-# PR24a — Accurate Action Support — Implementation
+# PR24a — Accurate Action Support and Adapter Inventory — Implementation
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR24-IMP
@@ -64,3 +64,12 @@ Only after `Vestigium.Helpers.Network` 2.11.0 is published:
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+
+
+## 5. Adapter Inventory (PR24)
+
+- R-12: in `NetworkInventoryWindows.ReadInterfaceWindows`, when `InterfaceMetric` is absent, read the effective metric with `GetIpInterfaceEntry` for the adapter index, reusing the route-table reader.
+- R-13: on Windows, dump `LeaseObtainedTime`, `LeaseTerminatesTime` and `Lease` and compare with `ipconfig /all`. Fix `ReadLeaseTime` or the source so both lease times match `ipconfig /all`.
+- R-14: add `IpConfigView` to `NetworkAdapterQuery` and filter hidden, filter and miniport interfaces in `NetworkInventoryEngine.Capture` only when it is set.
+- R-15: change `@"\.\rootStandardCimv2"` to `@"\\.\root\StandardCimv2"` in the three WMI scopes of `WindowsNetworkActions.cs`, and check `NetworkWindowsTables.cs` line 428, which uses the same text.
+- R-16: append `NodeType` and `WinsProxyEnabled` to `WorkstationNetwork`, and `DnsSuffixSearchList` to `NetworkAdapter`.

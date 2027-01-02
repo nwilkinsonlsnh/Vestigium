@@ -2,7 +2,7 @@
 
 **Application:** Vestigium.Helpers.Network
 **Status:** Draft
-**Release:** PR24 — Accurate Action Support
+**Release:** PR24 — Accurate Action Support and Adapter Inventory
 **Slices:** a implementation, b test suite, c documentation
 
 ## 1. Summary
@@ -163,3 +163,51 @@ The documentation is on `documentation/PR24-Accurate-Action-Support`, from `main
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR24: Accurate Action Support. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Widened to Accurate Action Support and Adapter Inventory: Windows lease obtained, adapter metric, adapter list, DNS cache WMI namespace, and the missing ipconfig /all fields. |
+
+
+## 11. Adapter Inventory (added 1 Jan 2027)
+
+The Windows retest of Nic PR01 (vIpConfig, Suite pull request #88) found wrong adapter data from Helpers.Network 2.10.0. Wrong data is fixed in the library. PR24 therefore also fixes the adapter inventory and adds the `ipconfig /all` fields the library does not expose yet. The title becomes **Accurate Action Support and Adapter Inventory**.
+
+### 11.1 Findings
+
+| Finding | 2.10.0 behavior | Cause | Owner |
+|---|---|---|---|
+| Lease obtained | vIpConfig shows `2027-01-01 05:40:14`; `ipconfig /all` shows Thursday, December 24, 2026 5:40:13 PM. Lease expires matches `ipconfig /all` except one second. | `NetworkInventoryWindows.ReadLeaseTime` reads `LeaseObtainedTime` and `LeaseTerminatesTime` as REG_DWORD seconds since 1970-01-01 UTC, and treats a value below 1,500,000,000 as seconds since 1980-01-01. Both values use the same conversion, and expires is right, so the local-time display is not the cause. The obtained value must be checked against the registry on the retest computer: either `LeaseObtainedTime` holds a different moment than the one `ipconfig /all` prints, or the value is read from the wrong place. | Library. Implementation records the registry values before choosing the fix. |
+| Adapter metric | `-` on every Windows adapter. | `ReadInterfaceWindows` reads only the registry value `InterfaceMetric`, which Windows writes only when the metric is set by hand. An automatic metric is not stored there. The effective metric is `MIB_IPINTERFACE_ROW.Metric` from `GetIpInterfaceEntry`, which the route tables already read in `NetworkWindowsTables.ReadWindowsInterfaceMetric`. | Library. |
+| Adapter list | 31 adapters, including NDIS filter interfaces (WFP Native MAC Layer LightWeight Filter, QoS Packet Scheduler, and similar), WAN Miniports and kernel debug adapters. `ipconfig /all` lists the real adapters only. | `NetworkInventoryEngine.Capture` returns every `NetworkInterface.GetAllNetworkInterfaces()` row and removes only down adapters when `IncludeDown` is false. It does not separate filter and miniport interfaces. | Library. |
+| DNS cache listing | `/displaydns` fails on Windows with `% Invalid parameter`. | `WindowsNetworkActions` opens the WMI scope `@"\.\rootStandardCimv2"`, which is not a valid namespace. The namespace is `\\.\root\StandardCimv2`. `ReadWindowsDnsCache`, `RegisterWindowsDns` and the WMI part of `FlushWindowsDnsCache` use the same wrong scope. Flush still works because it falls back to `DnsFlushResolverCache`. | Library. Not caused by the slash: `/all` was parsed and ran. |
+
+### 11.2 Requirements
+
+| ID | Requirement |
+|---|---|
+| R-12 | On Windows, `NetworkAdapter.Ipv4Metric` is the effective IPv4 interface metric, the same value `Get-NetIPInterface` and the route tables report. Read `InterfaceMetric` from the registry when it is set; otherwise read `MIB_IPINTERFACE_ROW.Metric` with `GetIpInterfaceEntry` for the adapter's interface index. `Ipv4MetricIsAutomatic` stays true when the registry has no manual metric. Linux keeps `null` for the adapter metric, as Nic PR01 shows `-` there. |
+| R-13 | `DhcpInfo.LeaseObtained` and `DhcpInfo.LeaseExpires` match the times `ipconfig /all` prints, converted to local time by the caller, within one second. On the retest computer, record `LeaseObtainedTime`, `LeaseTerminatesTime` and `Lease` for the adapter, and compare them with `ipconfig /all`. If the registry value differs from `ipconfig /all`, read the lease time from the same source `ipconfig` uses. Remove the 1980 fallback unless a real value needs it. Keep the values as UTC `DateTimeOffset`. |
+| R-14 | Add `NetworkAdapterQuery.IpConfigView` (default `false`). When true, `GetAdapters` returns the adapters `ipconfig /all` lists: physical and virtual adapters that are bound to TCP/IP, including loopback and disconnected adapters, and excluding NDIS lightweight filter interfaces, WAN Miniport interfaces, the kernel debug network adapter and other hidden interfaces. The default stays `false`, so existing callers, including vRoute, vPing and NicIQ, keep the current list. On Linux and macOS the option returns the same list as today. Detect hidden interfaces on Windows from the adapter class registry (`Characteristics` and the component id), not from the adapter name. |
+| R-15 | Fix the WMI namespace in `WindowsNetworkActions` to `\\.\root\StandardCimv2` for the DNS cache listing, DNS registration and the WMI flush. `GetDnsCacheAsync` on Windows returns the cache entries in normal mode. |
+| R-16 | Expose the `ipconfig /all` fields that are missing, as new optional members appended to the existing records, so existing positional construction keeps working: |
+
+| Field | Where | 2.10.0 |
+|---|---|---|
+| Host name | `WorkstationNetwork.HostName` | Available. |
+| Primary DNS suffix | `WorkstationNetwork.DomainName` | Available. |
+| Node type | `NetworkHelper.GetNetBiosStats().NodeType` returns `B-node`, `P-node`, `M-node` or `H-node` on Windows. | Available through the NetBIOS API. PR24 adds `WorkstationNetwork.NodeType` with the `ipconfig` words: Broadcast, Peer-Peer, Mixed, Hybrid. `null` outside Windows. |
+| IP routing enabled | `WorkstationNetwork.Stack.IpEnableRouter` | Available. |
+| WINS proxy enabled | Not exposed. | Add `WorkstationNetwork.WinsProxyEnabled` (`bool?`), from `HKLM\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\EnableProxy`. `null` outside Windows. |
+| DNS suffix search list | `WorkstationNetwork.DnsSuffixSearchList` | Available. |
+| Connection-specific DNS suffix | `NetworkAdapter.DnsSuffix` | Available. |
+| Connection-specific DNS suffix search list | Not exposed per adapter. | Add `NetworkAdapter.DnsSuffixSearchList` (`IReadOnlyList<string>`): the adapter's `SearchList` if set, otherwise its `DhcpDomainSearchList`, split on commas or spaces. Empty when none. |
+| Media state | `NetworkAdapter.Status` | Available. The caller shows "Media disconnected" when the status is Down. |
+| NetBIOS over Tcpip | `NetworkAdapter.NetbiosOverTcp` | Available. |
+| Autoconfiguration enabled | `NetworkAdapter.Ipv4AutoconfigEnabled` | Available. |
+| DHCP enabled, DHCP server, lease obtained, lease expires, DNS servers, gateways, physical address | Existing members | Available, subject to R-13. |
+
+New members are additive. Helpers.Network 2.11.0 still covers them. Elevated stays 1.7.0 because no elevated protocol or API changes.
+
+The library defines no slash-named actions or options, so the decision to remove slash switches does not change the library.
+
+### 11.3 Suite follow-up (not part of this documentation change)
+
+After 2.11.0 is published, Nic PR01 on Suite pull request #88: remove the action-support workaround; request `IpConfigView: true`; show the new fields; render `--all` as a Field | Value table per adapter in `ipconfig /all` order, with one row per value for addresses, DNS servers and gateways; keep xlsx and csv flat, one row per adapter, and JSON nested; replace the slash switches with `--all`, `--display-dns`, `--flush-dns`, `--release`, `--renew` and `--register-dns`, and remove `AllowSlashSwitches`; give the export adapter sheet a distinct name so the workbook does not contain `Adapters` and `Adapters (2)`; write `-` for a missing MTU in CSV.

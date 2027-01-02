@@ -1,4 +1,4 @@
-# PR24b — Accurate Action Support — Test Suite
+# PR24b — Accurate Action Support and Adapter Inventory — Test Suite
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR24-TEST
@@ -78,3 +78,17 @@ Starting and stopping real system services. Suite display is checked in the Suit
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+
+
+## Adapter Inventory Tests
+
+| Case | Check |
+|---|---|
+| PR24_U30 | Windows: an adapter with an automatic metric returns the effective metric from `GetIpInterfaceEntry`, not null. A manual `InterfaceMetric` is returned as set. |
+| PR24_U31 | Windows live: lease obtained and lease expires match `ipconfig /all` within one second. |
+| PR24_U32 | `ReadLeaseTime` converts a Unix-seconds DWORD to the UTC instant, including a value above 2^31 if the registry returns it as a negative int or as a long. |
+| PR24_U33 | `IpConfigView: true` excludes NDIS filter interfaces, WAN Miniports and the kernel debug adapter, and keeps loopback and disconnected adapters. `IpConfigView: false` returns the full list. |
+| PR24_U34 | Windows live: `GetDnsCacheAsync` succeeds in normal mode and does not return `% Invalid parameter`. |
+| PR24_U35 | Node type maps 1, 2, 4 and 8 to Broadcast, Peer-Peer, Mixed and Hybrid; null outside Windows. |
+| PR24_U36 | WINS proxy enabled follows `EnableProxy`; null outside Windows. |
+| PR24_U37 | Per-adapter DNS suffix search list reads the adapter search list, falls back to the DHCP search list, and is empty when neither exists. |

@@ -1,4 +1,4 @@
-# PR24c — Accurate Action Support — Documentation
+# PR24c — Accurate Action Support and Adapter Inventory — Documentation
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR24-DOC
@@ -60,3 +60,10 @@ The `Vestigium.Helpers.Network` entry on `index.html` of `nwilkinsonlsnh/Vestigi
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+
+
+## Adapter Inventory Documentation
+
+- Roadmap entry PR24 uses the title Accurate Action Support and Adapter Inventory.
+- Living Requirements and DesignSpec of Helpers.Network describe the effective Windows adapter metric, the lease times, `NetworkAdapterQuery.IpConfigView`, and the new members `WorkstationNetwork.NodeType`, `WorkstationNetwork.WinsProxyEnabled` and `NetworkAdapter.DnsSuffixSearchList`.
+- Release notes for 2.11.0 add: fixes the Windows adapter metric, the DHCP lease obtained time and the Windows DNS cache listing, adds an ipconfig-style adapter list, and adds the node type, WINS proxy and per-adapter DNS suffix search list.
