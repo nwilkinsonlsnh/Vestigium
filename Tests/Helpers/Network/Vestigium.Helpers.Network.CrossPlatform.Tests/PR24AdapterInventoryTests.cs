@@ -10,6 +10,7 @@ public sealed class PR24AdapterInventoryTests
     [Fact]
     public async Task PR24_U11_dns_cache_read_routing()
     {
+        using var elevation = NetworkElevation.UseElevationForTests(false);
         var disabled = new FakeProvider(false);
         using var attached = NetworkElevation.Attach(disabled);
         using (NetworkActionsEngine.UseForTests(new FakeDnsPlatform(NetworkActionStatus.Succeeded, supported: true)))
