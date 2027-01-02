@@ -9,7 +9,18 @@ internal static class NetworkTestHooks
     internal static string? CampaignRoot { get; set; }
     internal static string? ShareRoot { get; set; }
     internal static DateTimeOffset? UtcNow { get; set; }
-    internal static string? ProcRoot { get; set; }
+    private static readonly AsyncLocal<string?> ProcRootValue = new();
+    internal static string? ProcRoot
+    {
+        get => ProcRootValue.Value;
+        set => ProcRootValue.Value = value;
+    }
+    private static readonly AsyncLocal<Action<long>?> EchoSeriesSendSlotValue = new();
+    internal static Action<long>? EchoSeriesSendSlot
+    {
+        get => EchoSeriesSendSlotValue.Value;
+        set => EchoSeriesSendSlotValue.Value = value;
+    }
     internal static IReadOnlyDictionary<long, int>? LinuxInodeToPid { get; set; }
     internal static IReadOnlyList<double>? ProbeBytesPerSecond { get; set; }
     internal static IReadOnlyDictionary<string, IReadOnlyList<double>>? ProbeRatesByWorkload { get; set; }
@@ -31,6 +42,7 @@ internal static class NetworkTestHooks
         ShareRoot = null;
         UtcNow = null;
         ProcRoot = null;
+        EchoSeriesSendSlot = null;
         LinuxInodeToPid = null;
         ProbeBytesPerSecond = null;
         ProbeRatesByWorkload = null;

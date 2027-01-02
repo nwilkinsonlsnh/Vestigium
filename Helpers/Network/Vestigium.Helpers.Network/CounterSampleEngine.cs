@@ -126,9 +126,9 @@ internal static class CounterSampleEngine
 
     private static long DiscardsOut(IPInterfaceStatistics stats)
     {
-        if (OperatingSystem.IsMacOS())
-            return 0;
-        return DiscardsOutCore(stats);
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+            return DiscardsOutCore(stats);
+        return 0;
     }
 
     [SupportedOSPlatform("windows")]

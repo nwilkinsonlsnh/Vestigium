@@ -1,15 +1,15 @@
 # PR23 — Requirements
 
 **Application:** Vestigium.Helpers.Network
-**Status:** Draft
-**Release:** PR23 — Unknown Link Speed and CA1416
+**Status:** Completed — 1 January 2027
+**Release:** PR23 — Unknown Link Speed, Progress Race, CA1416 and Intermittent Failures
 **Slices:** a implementation, b test suite, c documentation
 
 ## 1. Summary
 
-Helpers.Network PR23 makes an unknown or unreadable network adapter link speed come back as `null` on Linux, Windows and macOS. It also fixes the CA1416 compiler warning in `CounterSampleEngine.cs` (backlog item BL-004). This unblocks Nic PR01 (vIpConfig) in Vestigium.Suite.
+Helpers.Network PR23 makes an unknown or unreadable network adapter link speed come back as `null` on Linux, Windows and macOS. It also fixes the NetworkJob progress race (backlog item BL-003) and the CA1416 compiler warning in `CounterSampleEngine.cs` (backlog item BL-004). Before publishing, it also fixes five intermittent failures found on the PR23 branch. This unblocks Nic PR01 (vIpConfig) in Vestigium.Suite.
 
-Done means that every caller of Helpers.Network gets either the real link speed in bits per second or no value, and a clean build of the library reports no CA1416 warning. The result is published as `Vestigium.Helpers.Network` 2.10.0. `Vestigium.Helpers.Network.Elevated` stays at 1.7.0. Both packages stay MIT.
+Done means that every caller of Helpers.Network gets either the real link speed in bits per second or no value, each `ProgressChanged` callback receives the progress values that were reported for it, those callbacks finish before `RunAsync` returns, and a clean build of the library reports no CA1416 warning. The result is published as `Vestigium.Helpers.Network` 2.10.0. `Vestigium.Helpers.Network.Elevated` stays at 1.7.0. Both packages stay MIT.
 
 ## 2. Motivation
 
@@ -23,6 +23,7 @@ The library check before Nic PR01 found wrong speed data in Helpers.Network 2.9.
 | macOS | .NET reads `ifi_baudrate`, which is already in bits per second. | An interface that reports no speed gives `0`. Both already become `null`. No macOS change is needed beyond keeping and testing this behavior. |
 | `AdapterWatchEngine.Speed` | `NetworkHelper.WatchAdapter` reads `nic.Speed` directly and returns `0` only on `NetworkInformationException`. | On Linux it returns the same huge value. It can also return `-1`. This is the same wrong data, so this slice fixes it too. |
 | `CounterSampleEngine.DiscardsOut` | Returns early on `OperatingSystem.IsMacOS()` and then calls a method supported only on Windows and Linux. | The analyzer does not recognize the early return as a platform guard, so the build reports CA1416 (BL-004). There is no runtime failure. |
+| `NetworkJob<TResult>.RunAsync` | Uses `Progress<NetworkProgress>`, which posts each callback to the thread pool, copies the reported values into the shared `Progress` object, and raises `ProgressChanged` with that shared object. | Concurrent callbacks can overwrite the shared object before a handler reads it, so live progress can duplicate one hop and lose another. The callbacks can also run after `RunAsync` returns. Final results are unaffected. This made `PR17_U07_Silent_hop_is_not_sampled_and_reports_stay_ordered` fail on Windows and on macOS main CI after PR21 and PR22 (BL-003). |
 
 ## 3. Specification
 
@@ -48,15 +49,29 @@ A `Q-` number refers to a decision in section 4.
 |---|---|
 | R-08 | Fix BL-004 in `CounterSampleEngine.DiscardsOut` by reading outgoing discards only inside `if (OperatingSystem.IsWindows() \|\| OperatingSystem.IsLinux())`, and returning `0` otherwise. Do not suppress the warning with `#pragma`, `NoWarn` or an analyzer suppression. macOS still gets `0`, and Windows and Linux still get the real outgoing discard count. |
 
-### 3.3 Tests and Release
+### 3.3 Progress Race
+
+| ID | Requirement |
+|---|---|
+| R-12 | Fix BL-003 in `NetworkJob<TResult>`. Each `ProgressChanged` callback receives its own `NetworkProgress` snapshot of the values reported for that callback. A later report must not change an earlier callback argument. |
+| R-13 | Deliver progress callbacks on the reporting thread, one at a time, before `Report` returns. Callbacks reported during the job finish before `RunAsync` returns. Concurrent reports must not overlap in `ProgressChanged`, and none of those reports may be lost or duplicated. |
+| R-14 | Keep `NetworkJob<TResult>.Progress` as the shared latest progress object. Keep the public members, names and types of `NetworkJob<TResult>` and `NetworkProgress`. Final job results stay unchanged. |
+| R-15 | Keep elevated `PathpingHop` progress frames in the order they are enqueued, which is completion order. Do not reorder them into hop order. `PR17_U22` checks that walk hops stay in hop order and that sample frames are present, unique and within the requested hop range. A deterministic test holds the first progress write and checks that later frames still follow it. |
+| R-16 | Keep `NetworkTestHooks.ProcRoot` local to the current asynchronous flow, so a parallel test cannot clear the fixture root used by `Branch90CrapLinuxTablesTests.Neighbors_routes_and_parsers`. |
+| R-17 | Check the PR19 rate window from the limiter's slot timestamps, not from the later moment when a transport continuation starts. Keep the existing 990 ms allowance. Record every slot, and require 10,000 slot timestamps. |
+| R-18 | In the logger tests that reject event 14515, ignore a 14515 line that does not contain the current test's own marker. A 14515 line written by the test itself still fails the assertion. |
+| R-19 | If the caller cancels a path ping while the run is waiting for a blocked reverse-DNS lookup, the result status is `Cancelled`. Read the caller cancellation after that wait, not before it. `MaxDuration` expiry is not caller cancellation. |
+
+### 3.4 Tests and Release
+
 
 | ID | Requirement |
 |---|---|
 | R-09 | Add the tests in `PR23b -- TestSuite.md`. The fake sysfs tests run on every system. |
 | R-10 | Publish `Vestigium.Helpers.Network` 2.10.0. Do not republish `Vestigium.Helpers.Network.Elevated`; it stays 1.7.0. |
-| R-11 | At close-out only, update BL-004 in the Vestigium.Suite central `_Documentation/Vestigium.Suite.Documentation/Backlog.md`. This documentation change does not touch that file. |
+| R-11 | Update BL-003 and BL-004 in the Vestigium.Suite central `_Documentation/Vestigium.Suite.Documentation/Backlog.md` before the library merge, in a separate Suite documentation pull request. |
 
-### 3.4 Versions and Release Notes
+### 3.5 Versions and Release Notes
 
 | Package | Current | After PR23 | Reason |
 |---|---|---|---|
@@ -65,13 +80,14 @@ A `Q-` number refers to a decision in section 4.
 
 `PackageReleaseNotes` for `Vestigium.Helpers.Network` 2.10.0:
 
-> PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, and fixes the CA1416 compiler warning in CounterSampleEngine.cs.
+> PR23 (2.10.0): Returns null for unknown or unreadable network adapter link speeds on Linux, Windows and macOS, gives each NetworkJob progress callback its own progress snapshot and delivers those callbacks before the job finishes, fixes the CA1416 compiler warning in CounterSampleEngine.cs, and fixes five intermittent failures: elevated pathping sample order, Linux route fixture isolation, the echo-series rate-window check, shared logger event 14515, and a path ping that returned Success when the caller cancelled while a reverse-DNS lookup was still blocked.
 
 ## 4. Decisions
 
 | # | Date | Status | Decided by | Decision | Reason |
 |---|---|---|---|---|---|
 | Q-01 | 2027-01-01 | Decided | User | Fix the unknown link speed in the library now, and include BL-004. | Wrong data is fixed now. Fix the library, not the executable. |
+| Q-05 | 2027-01-01 | Decided | User | Add the BL-003 progress race fix to PR23 before publishing 2.10.0. | The user hit `PR17_U07` on Windows, and main CI failed on macOS after PR21 and PR22 with the same test. |
 | Q-02 | 2027-01-01 | Resolved | Design | On Linux, use sysfs only and return `null` when it cannot be read. | The requested behavior is that an unreadable sysfs value becomes `null`, and the .NET value is the source of the wrong data. |
 | Q-03 | 2027-01-01 | Resolved | Design | Include adapter watch samples, keeping the watch field type and using `0` for unknown. | The same wrong Linux value is exposed there. Changing the field to `long?` would break existing callers. |
 | Q-04 | 2027-01-01 | Resolved | Design | Helpers.Network 2.10.0; Elevated remains 1.7.0. | Section 3.4. |
@@ -92,7 +108,7 @@ See `PR23c -- Documentation.md`.
 
 ## 7. Out of scope
 
-- BL-003 and other backlog items. Only BL-004 is included.
+- Other backlog items. BL-003 and BL-004 are included. The five intermittent failures fixed before publishing are included.
 - Other adapter fields, such as interface metric, DNS servers and DHCP details.
 - The separate `Vestigium.Helpers.SystemInfo` package and other packages outside `Vestigium.Helpers.Network`.
 - Vestigium.Suite changes, which follow in PR23.08.
@@ -110,9 +126,10 @@ The documentation is on `documentation/PR23-Unknown-Link-Speed-and-CA1416`, from
 | PR23.02 | Vestigium.Helpers.Network | Read Linux link speed from `/sys/class/net/<interface>/speed` and return `null` for unknown values (R-01 to R-03). |
 | PR23.03 | Vestigium.Helpers.Network | Normalize Windows and macOS link speeds and use the same reader for adapter watch samples (R-04 to R-07). |
 | PR23.04 | Vestigium.Helpers.Network | Fix the CA1416 warning in `CounterSampleEngine.cs` (R-08, BL-004). |
+| PR23.04a | Vestigium.Helpers.Network | Fix the NetworkJob progress race (R-12 to R-14, BL-003). |
 | PR23.05 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR23 tests and run the relevant test projects on Windows, Linux and macOS (R-09). |
 | PR23.06 | Vestigium.Helpers.Network | Set version 2.10.0 and update release notes, README and living documents (R-10). |
-| PR23.07 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.10.0 with vNugetPub. Restore the `Active/Placeholder.md` when the slice is moved to `Completed`, and update BL-004 in the Vestigium.Suite central `Backlog.md` at close-out (R-11). |
+| PR23.07 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.10.0 with vNugetPub. Restore the `Active/Placeholder.md` when the slice is moved to `Completed`, and update BL-003 and BL-004 in the Vestigium.Suite central `Backlog.md` before the library merge (R-11). |
 | PR23.08 | Vestigium.Suite | Update Vestigium.Suite to Helpers.Network 2.10.0, keeping Elevated 1.7.0, and then implement Nic PR01 (vIpConfig). |
 
 ## 9. Slices
@@ -121,8 +138,20 @@ The documentation is on `documentation/PR23-Unknown-Link-Speed-and-CA1416`, from
 - [x] `PR23b -- TestSuite.md` — what proves it
 - [x] `PR23c -- Documentation.md` — requirements and design updates
 
+## Close-out
+
+- Completed on Jan 1, 2027.
+- Windows Test Explorer: 2,594 tests, 2,580 passed, 0 failed, 14 skipped.
+- CI was green 5 times in a row on all 3 operating systems: Windows, Linux and macOS.
+- `Vestigium.Helpers.Network` 2.10.0 is to be published by the user.
+- `Vestigium.Helpers.Network.Elevated` stays at 1.7.0.
+
 ## 10. Revision History
 
 | Revision | Date | Author | Description |
 |---|---|---|---|
-| 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR23: Unknown Link Speed and CA1416. |
+| 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR23: Unknown Link Speed, Progress Race, CA1416 and Intermittent Failures. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |
+| 3 | 1 Jan 2027 | Nathaniel Wilkinson | Added the four intermittent failures fixed before publishing. |
+| 4 | 1 Jan 2027 | Nathaniel Wilkinson | Added the path ping cancellation race during a blocked reverse-DNS lookup. |
+| 5 | 1 Jan 2027 | Nathaniel Wilkinson | Closed out PR23 and moved the slice to Completed. |

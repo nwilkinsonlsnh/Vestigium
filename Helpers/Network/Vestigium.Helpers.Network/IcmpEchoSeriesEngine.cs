@@ -257,6 +257,7 @@ internal static class IcmpEchoSeriesEngine
 
                 var ts = Stopwatch.GetTimestamp();
                 recentSendTimestamps.Enqueue(ts);
+                NetworkTestHooks.EchoSeriesSendSlot?.Invoke(ts);
                 return ts;
             }
             finally

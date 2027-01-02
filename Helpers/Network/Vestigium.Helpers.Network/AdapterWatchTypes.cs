@@ -11,6 +11,7 @@ public sealed class AdapterWatchOptions
     public TimeSpan? Interval { get; set; }
 }
 
+/// <summary><see cref="SpeedBitsPerSecond"/> is the link speed in bits per second, or <c>0</c> when the speed is unknown or cannot be read.</summary>
 public sealed record AdapterWatchSample(
     DateTimeOffset At,
     OperationalStatus Status,

@@ -202,6 +202,43 @@ public sealed class PR20PathpingCoverageTests : IDisposable
     }
 
     [Fact]
+    public async Task PR23_U27_cancel_after_sampling_while_lookup_is_blocked_is_cancelled()
+    {
+        var lookupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lookupGate = new TaskCompletionSource<IPHostEntry>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IcmpTraceEngine.ReverseLookup = (_, _) =>
+        {
+            lookupStarted.TrySetResult();
+            return lookupGate.Task;
+        };
+        var samples = 0;
+        var bothSamples = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fake = new DiscoveryScriptTransport(target: 1)
+        {
+            OnSample = _ =>
+            {
+                if (Interlocked.Increment(ref samples) >= 2)
+                    bothSamples.TrySetResult();
+            }
+        };
+        using var _ = IcmpTransportFactory.UseForTests(fake);
+        using var cts = new CancellationTokenSource();
+        var run = NetworkHelper.Pathping("198.51.100.1", Options(probes: 1, samples: 2, resolve: true)).RunAsync(cts.Token);
+        await lookupStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await bothSamples.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        // Sampling is finished and the reverse lookup is still blocked, so the run is waiting for that lookup.
+        await Task.Delay(250);
+        Assert.False(run.IsCompleted);
+        var clock = Stopwatch.StartNew();
+        cts.Cancel();
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(5));
+        clock.Stop();
+        Assert.Equal(NetworkJobStatus.Cancelled, result.Status);
+        Assert.True(clock.Elapsed < TimeSpan.FromMilliseconds(1200), $"Cancel took {clock.Elapsed.TotalMilliseconds:0} ms");
+        lookupGate.TrySetResult(new IPHostEntry { HostName = "late.example" });
+    }
+
+    [Fact]
     public async Task PR20_U15_short_max_duration_during_blocked_lookup_ends_promptly()
     {
         var lookupStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

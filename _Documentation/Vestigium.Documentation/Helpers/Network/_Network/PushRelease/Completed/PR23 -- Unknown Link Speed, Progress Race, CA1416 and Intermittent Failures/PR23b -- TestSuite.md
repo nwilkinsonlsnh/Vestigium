@@ -1,9 +1,9 @@
-# PR23b — Unknown Link Speed and CA1416 — Test Suite
+# PR23b — Unknown Link Speed, Progress Race, CA1416 and Intermittent Failures — Test Suite
 
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR23-TEST
 **Version:** 1
-**Status:** Draft
+**Status:** Completed — 1 January 2027
 **Date:** 1 January 2027
 **Companions:** `PR23 -- Requirements.md`, `PR23a -- Implementation.md`, `PR23c -- Documentation.md`
 **Projects:** `Helpers/Network/Vestigium.Helpers.Network`, `Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Elevated.Tests`
@@ -43,6 +43,19 @@ Verification of the PR23 changes. The cases map to section 3 of `PR23 -- Require
 | U-12 | R-07 | JSON round trip of a `NetworkAdapter` with a `null` speed and with a valid speed. | `null` stays `null` and the valid speed stays the same. The property type remains `long?`. |
 | U-13 | R-08 | Short live counter sample on loopback on Windows, Linux and macOS. | The sample completes. On macOS, outgoing discards read `0`. On Windows and Linux, outgoing discards are non-negative. |
 | U-14 | R-10 | Pack `Vestigium.Helpers.Network` locally and run the existing Elevated tests against the library built from source. | The package is version 2.10.0, MIT, with the release notes. The Elevated package and host remain 1.7.0, and the Elevated tests pass. |
+| U-15 | R-12 | Report progress sequences 1, 3, 4 and 5 from one `NetworkJob`, and keep each `ProgressChanged` argument. | After `RunAsync` returns, the stored arguments still have sequences 1, 3, 4 and 5, in that order. Each argument is a different object from `job.Progress`. |
+| U-16 | R-12 | Report sequence 3 and then sequence 4. Keep the first callback argument. | The first argument still has sequence 3 after the later report. The callbacks are 3 then 4. |
+| U-17 | R-13 | Report 32 progress values from parallel threads. | All 32 sequences arrive exactly once, each callback's fields match its own sequence, and callbacks do not overlap. |
+| U-18 | R-13 | Report 16 progress values from parallel threads and read the collected callbacks immediately after `RunAsync` returns. | All 16 sequences are already present. |
+| U-19 | R-13 | Run `PR17_U07_Silent_hop_is_not_sampled_and_reports_stay_ordered` 50 times. | Every run passes. The live progress sequences are 1, 3, 4 and 5. |
+| U-20 | R-15 | Enqueue progress sequence 1, hold that write, then enqueue sequences 2 and 3. | Delivery is 1, 2, 3. |
+| U-21 | R-16 | Set `ProcRoot` in one task, then clear it from another task. | The other task does not see the fixture root, and the first task still sees it. |
+| U-22 | R-15 | Delay hop 1 so later hops finish first, and hold the first `PathpingHop` write. | The final hops stay in hop order. Hop 1 is the last `PathpingHop` frame. |
+| U-23 | R-15 | `PR17_U22` loopback path ping through the elevated helper. | Walk hops stay in hop order. Sample `PathpingHop` frames are present, unique, and within TTLs 1 and 2. They may arrive in completion order. |
+| U-24 | R-17 | `PR19_U28` records limiter slot timestamps for 10,000 echoes. | There are 10,000 slot timestamps. Each slot that is 1,000 slots after an earlier slot is at least 990 ms later. |
+| U-25 | R-16 | `Branch90CrapLinuxTablesTests.Neighbors_routes_and_parsers` on Windows, while other tests change `ProcRoot`. | The fixture routes are not empty. |
+| U-26 | R-18 | `LogFinished_cancelled_uses_operation_warning` while other tests log event 14515. | The cancelled line is event 14525. A 14515 line without `trace-z` does not fail the test. A 14515 line that contains `trace-z` fails it. |
+| U-27 | R-19 | Start a path ping whose reverse lookup stays blocked, wait until both samples have finished, then cancel. | The run is still active before the cancel. After the cancel it returns `Cancelled` promptly. |
 
 ## 3. Existing Tests to Update
 
@@ -75,3 +88,7 @@ Forcing every real driver to return a sentinel value; the fake tests cover those
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |
+| 3 | 1 Jan 2027 | Nathaniel Wilkinson | Added the four intermittent failures fixed before publishing. |
+| 4 | 1 Jan 2027 | Nathaniel Wilkinson | Added the path ping cancellation race during a blocked reverse-DNS lookup. |
+| 5 | 1 Jan 2027 | Nathaniel Wilkinson | Closed out PR23 and moved the slice to Completed. |

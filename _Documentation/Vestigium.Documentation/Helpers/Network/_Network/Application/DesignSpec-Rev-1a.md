@@ -178,6 +178,24 @@ Package 2.9.0. `RouteInterfaceCatalog` in `NetworkRouteInterfaceHelper.cs` colle
 
 `NetworkStackEngine.FilterRoutes` applies `ActiveOnly` by excluding `RouteInterfaceStatus.Down` while keeping `Up` and `Unknown`.
 
+## PR23 — Unknown Link Speed, Progress Race, CA1416 and Intermittent Failures
+
+Package 2.10.0. The internal LinkSpeedReader in LinkSpeedReader.cs is shared by NetworkInventoryEngine.ReadSpeed and AdapterWatchEngine.Speed. It has no global mutable state; tests pass the platform, sysfs root, file reader and runtime speed function.
+
+- On Linux, the library reads /sys/class/net/<interface>/speed, which is in Mbps, and multiplies it by 1,000,000 to get bits per second. It does not fall back to NetworkInterface.Speed.
+- The Linux result is null for -1, zero or other negative values, 4294967295, empty or invalid text, values that overflow when converted to bits per second, and missing or unreadable files, including permission errors.
+- On Windows and macOS, the library keeps NetworkInterface.Speed, which is already in bits per second, when it is positive. Zero, negative values and read errors give null.
+- A valid positive speed is preserved whether the adapter is connected, disconnected or virtual, including loopback. One unreadable interface does not fail the whole adapter list.
+- NetworkHelper.GetAdapters, NetworkHelper.GetWorkstation and DHCP adapter lookups return NetworkAdapter.SpeedBitsPerSecond as long?, with null for an unknown speed. NetworkHelper.WatchAdapter uses the same reader and returns AdapterWatchSample.SpeedBitsPerSecond as long, with 0 for an unknown speed.
+- Counter samples read outgoing discards only when OperatingSystem.IsWindows() or OperatingSystem.IsLinux(), and return 0 on macOS and other systems. This removes the CA1416 compiler warning without suppressing it.
+- NetworkJob replaces Progress<NetworkProgress> with a synchronous reporter. Report copies the reported values into a new snapshot, then under one lock updates the shared Progress object and raises ProgressChanged with that snapshot. Callbacks therefore keep their own values, do not overlap, and finish before RunAsync returns.
+- Linux text is trimmed and parsed with CultureInfo.InvariantCulture, accepting decimal digits with an optional leading minus sign. A value greater than long.MaxValue / 1000000 is unknown.
+- Linux returns null for IOException (including FileNotFoundException and DirectoryNotFoundException) and UnauthorizedAccessException. Windows and macOS return null for NetworkInformationException, PlatformNotSupportedException and NotSupportedException.
+- Windows casts the unsigned ReceiveLinkSpeed to long, so ulong.MaxValue arrives as -1. Unsigned values above long.MaxValue are also normalized to unknown.
+- `PathpingProgressQueue` chains each progress send after the previous send, so elevated progress frames leave in enqueue order. `PathpingHop` frames are enqueued when each hop finishes sampling.
+- `NetworkTestHooks.ProcRoot` and `NetworkTestHooks.EchoSeriesSendSlot` use `AsyncLocal`, so one test flow does not change another. `EchoSeriesSendSlot` is called with the limiter slot timestamp and does not change when a slot is granted.
+- `PathpingEngine` reads caller cancellation after it finishes waiting for reverse-DNS lookups, so a cancel during that wait returns `Cancelled`.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -192,3 +210,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1f | 31 Dec 2026 | Nathaniel Wilkinson | Updated for PR19 (2.6.0): pathping samples, nullable link loss, phase timings, 1 ms flood cap, defaults, and `IcmpEchoSeriesEngine`. |
 | 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct Windows, Linux and macOS connection row readers, state mapping, owner rules, ordering, filtering and compatibility. |
 | 1i | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR22 (2.9.0): `RouteInterfaceCatalog`, Windows `GetIpInterfaceEntry` effective metric, Linux/macOS `getifaddrs` status, `RTA_PREFSRC`, `IsOnLink`, and `ActiveOnly`. |
+| 1j | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR23 (2.10.0): unknown or unreadable adapter link speeds, adapter watch speeds, the NetworkJob progress snapshot, the CA1416 fix in CounterSampleEngine, and five intermittent failures fixed before publishing. |

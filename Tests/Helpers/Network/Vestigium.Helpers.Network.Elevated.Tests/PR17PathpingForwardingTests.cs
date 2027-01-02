@@ -126,7 +126,10 @@ public sealed class PR17PathpingForwardingTests
         var walk = progress.OfType<IcmpTraceHop>().Select(h => h.Ttl).ToArray();
         var samples = progress.OfType<PathpingHop>().Select(h => h.Ttl).ToArray();
         Assert.Equal(walk.OrderBy(t => t), walk);
-        Assert.Equal(samples.OrderBy(t => t), samples);
+        // The helper sends PathpingHop frames when each hop finishes, so sample frames are in completion order, not hop order.
+        Assert.NotEmpty(samples);
+        Assert.Equal(samples.Length, samples.Distinct().Count());
+        Assert.All(samples, ttl => Assert.InRange(ttl, 1, 2));
     }
 
     [Fact]
@@ -137,7 +140,7 @@ public sealed class PR17PathpingForwardingTests
         var elev = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated", "Vestigium.Helpers.Network.Elevated.csproj"));
         var host = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "Vestigium.Helpers.Network.Elevated.Host.csproj"));
         var manifest = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "app.manifest"));
-        Assert.Contains("<Version>2.9.0</Version>", net);
+        Assert.Contains("<Version>2.10.0</Version>", net);
         Assert.Contains("<Version>1.7.0</Version>", elev);
         Assert.Contains("<Version>1.7.0</Version>", host);
         Assert.Contains("version=\"1.7.0.0\"", manifest);

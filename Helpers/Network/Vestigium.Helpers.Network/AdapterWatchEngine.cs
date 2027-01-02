@@ -39,11 +39,15 @@ internal static class AdapterWatchEngine
     internal static AdapterWatchSample Read(NetworkInterface nic)
         => new(DateTimeOffset.UtcNow, nic.OperationalStatus, Speed(nic));
 
-    private static long Speed(NetworkInterface nic)
-    {
-        try { return nic.Speed; }
-        catch (NetworkInformationException) { return 0; }
-    }
+    private static long Speed(NetworkInterface nic) => LinkSpeedReader.Read(nic) ?? 0;
+
+    internal static long Speed(
+        NetworkPlatformKind platform,
+        string interfaceName,
+        string sysfsRoot,
+        Func<string, string> readFile,
+        Func<long> readRuntimeSpeed)
+        => LinkSpeedReader.Read(platform, interfaceName, sysfsRoot, readFile, readRuntimeSpeed) ?? 0;
 
     private static async Task<AdapterWatchResult> RunAsync(
         string jobId,

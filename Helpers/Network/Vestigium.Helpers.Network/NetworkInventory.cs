@@ -36,6 +36,7 @@ public sealed record AdapterDriver(
 /// <summary>
 /// Local inventory row. <see cref="Mtu"/> is the interface MTU from the stack when it exposes one.
 /// Remote frame size is <see cref="PathMtuResult.LargestPayload"/>, not this field.
+/// <see cref="SpeedBitsPerSecond"/> is the link speed in bits per second, or <c>null</c> when the speed is unknown or cannot be read.
 /// </summary>
 public sealed record NetworkAdapter(
     string Id,

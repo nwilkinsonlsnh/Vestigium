@@ -415,8 +415,7 @@ internal static class PathpingEngine
 
         emittedHops.Sort((a, b) => a.Ttl.CompareTo(b.Ttl));
 
-        var cancelled = token.IsCancellationRequested;
-        if (!cancelled && !runToken.IsCancellationRequested)
+        if (!token.IsCancellationRequested && !runToken.IsCancellationRequested)
             await WaitForHopLookupsAsync(handoff).ConfigureAwait(false);
 
         for (var i = 0; i < emittedHops.Count; i++)
@@ -426,6 +425,9 @@ internal static class PathpingEngine
         walk = walk with { Hops = walkHops };
 
         var withLinkLoss = ApplyLinkLoss(emittedHops);
+        // Read cancellation after the reverse-DNS wait. A caller cancel during that wait
+        // ends the wait, and the result must still be Cancelled.
+        var cancelled = token.IsCancellationRequested;
         var status = DecideStatus(cancelled, walk, withLinkLoss);
         var totalElapsed = started.Elapsed;
         IcmpEchoEngine.LogFinished(status, $"pathping job={jobId} target={target} hops={withLinkLoss.Count}");
