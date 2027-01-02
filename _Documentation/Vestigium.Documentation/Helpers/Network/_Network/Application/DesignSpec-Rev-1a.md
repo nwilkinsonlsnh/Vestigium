@@ -207,6 +207,14 @@ Package 2.11.0. `NetworkActionsEngine.GetActionSupport` returns `Current.GetSupp
 - The three WMI scopes in `WindowsNetworkActions.cs` and the persistent-route scope in `NetworkWindowsTables.cs` are `\\.\root\StandardCimv2`.
 - `ReadNodeType`, `ReadWinsProxyEnabled` and `ReadAdapterSearchList` read the registry. New members are init properties, so existing constructors stay compatible.
 
+## PR25 — IpConfig Adapter List, DHCP Server and NetBIOS
+
+Package 2.12.0. `NetworkInventoryEngine.Capture` and `CaptureOne` create one `NetworkInventoryWindowsSnapshot` per call on Windows. The snapshot lazily reads `GetIfTable2`, the default and all-interfaces `GetAdaptersAddresses` lists, and the adapter class registry, and does not cache them between calls.
+
+- `IpConfigView` uses `NetworkInventoryWindowsSnapshot.IsHiddenFromIpConfig`. Loopback is hidden. Filter interfaces are hidden from `MIB_IF_ROW2` flags bit 1. The PR24 registry exclusions stay. An interface missing from the default `GetAdaptersAddresses` list is hidden. An inactive transition tunnel is hidden when its type is 131, its tunnel type is 6to4, ISATAP, Teredo or IP-HTTPS, and its operational status is not up. `GetAdaptersAddresses` retries `ERROR_BUFFER_OVERFLOW` and treats `ERROR_NO_DATA` as an empty list. The default query does not apply this filter.
+- `ReadDhcp` chooses `DhcpInfo.Server` with `ChooseDhcpServer`: .NET, then native `Dhcpv4Server`, then registry `DhcpServer` under the current-address check.
+- `ReadNetbios` uses the native flag `0x0040` first and the registry NetBIOS rule only when that flag is unavailable.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -223,3 +231,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1i | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR22 (2.9.0): `RouteInterfaceCatalog`, Windows `GetIpInterfaceEntry` effective metric, Linux/macOS `getifaddrs` status, `RTA_PREFSRC`, `IsOnLink`, and `ActiveOnly`. |
 | 1j | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR23 (2.10.0): unknown or unreadable adapter link speeds, adapter watch speeds, the NetworkJob progress snapshot, the CA1416 fix in CounterSampleEngine, and five intermittent failures fixed before publishing. |
 | 1k | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR24 (2.11.0): platform support probes, the pre-routing unsupported check, the Windows metric fallback, registry lease times, IpConfigView, StandardCimv2, and the new inventory members. |
+| 1l | 2 Jan 2027 | Nathaniel Wilkinson | Updated for PR25 (2.12.0): native Windows snapshot, adapter-list rules, DHCP server fallbacks and effective NetBIOS state. |

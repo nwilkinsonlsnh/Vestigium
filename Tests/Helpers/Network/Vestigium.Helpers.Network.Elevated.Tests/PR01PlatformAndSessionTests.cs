@@ -442,7 +442,7 @@ public sealed class PR01PlatformAndSessionTests
             var nuspec = await reader.ReadToEndAsync();
             Assert.Contains("<version>1.7.0</version>", nuspec);
             Assert.Contains(@"<license type=""expression"">MIT</license>", nuspec);
-            Assert.Contains(@"id=""Vestigium.Helpers.Network"" version=""2.11.0""", nuspec);
+            Assert.Contains(@"id=""Vestigium.Helpers.Network"" version=""2.12.0""", nuspec);
         }
         finally
         {

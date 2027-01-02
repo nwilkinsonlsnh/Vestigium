@@ -3,6 +3,11 @@ using System.Net.Sockets;
 
 namespace Vestigium.Helpers.Network;
 
+/// <summary>
+/// NetBIOS over TCP/IP state of one adapter.
+/// On Windows the reader returns the effective state: primarily <c>IP_ADAPTER_NETBIOS_OVER_TCPIP_ENABLED</c>,
+/// otherwise the registry NetBIOS options. <see cref="Default"/> is retained for compatibility and is no longer returned by the Windows reader.
+/// </summary>
 public enum NetbiosOverTcp
 {
     Unknown = 0,
@@ -20,7 +25,12 @@ public sealed record UnicastAddress(
 
 /// <summary>DHCP state of one adapter.</summary>
 /// <param name="IsEnabled">Whether DHCP is enabled, or <c>null</c> when unknown.</param>
-/// <param name="Server">The DHCP server, or <c>null</c> when unknown.</param>
+/// <param name="Server">
+/// The DHCP server, or <c>null</c> when unknown.
+/// On Windows the .NET DHCP server is used first. If it is missing and DHCP is not disabled, the <c>GetAdaptersAddresses</c> <c>Dhcpv4Server</c> is used.
+/// If that is also missing, the registry <c>DhcpServer</c> is used only when the interface is up, <c>EnableDHCP</c> is 1,
+/// and <c>DhcpIPAddress</c> is a current IPv4 unicast address outside 169.254.0.0/16. The gateway and DNS servers are never substituted.
+/// </param>
 /// <param name="LeaseObtained">
 /// The start of the current DHCP lease period. On Windows this is the registry <c>LeaseObtainedTime</c>:
 /// the last renewal, or the initial grant if the lease has not been renewed. It equals <see cref="LeaseRenewed"/>.
@@ -132,9 +142,11 @@ public sealed record NetworkAdapterQuery(
     bool IpEnabledOnly = false)
 {
     /// <summary>
-    /// When <c>true</c>, return the adapters that Windows <c>ipconfig /all</c> lists: keep loopback and disconnected adapters,
-    /// and exclude NDIS lightweight filter interfaces, WAN Miniport interfaces, the kernel debug network adapter and other hidden interfaces.
-    /// Default <c>false</c>, which keeps the full list. On Linux and macOS the list is unchanged.
+    /// When <c>true</c>, return the adapters that Windows <c>ipconfig /all</c> lists.
+    /// On Windows this excludes loopback, NDIS filter interfaces, interfaces that are not bound to IP,
+    /// inactive transition tunnels, WAN Miniport interfaces, the kernel debug network adapter and other hidden interfaces.
+    /// Disconnected adapters stay. Default <c>false</c>, which keeps the full list, including loopback.
+    /// On Linux and macOS the list is unchanged.
     /// </summary>
     public bool IpConfigView { get; init; }
 }

@@ -24,11 +24,12 @@ internal static class NetworkInventoryEngine
         {
         }
 
+        var snapshot = NetworkInventoryWindowsSnapshot.IsWindows ? new NetworkInventoryWindowsSnapshot() : null;
         var adapters = (from nic in NetworkInterface.GetAllNetworkInterfaces()
                         where query.IncludeDown || nic.OperationalStatus == OperationalStatus.Up
                         where Matches(nic, query)
-                        where !query.IpConfigView || !OperatingSystem.IsWindows() || !NetworkInventoryWindows.IsHiddenFromIpConfig(nic)
-                        select Map(nic)).ToList();
+                        where !query.IpConfigView || snapshot is null || !NetworkInventoryWindowsSnapshot.IsHiddenFromIpConfig(snapshot.FactsFor(nic))
+                        select Map(nic, snapshot)).ToList();
         var stack = NetworkInventoryWindows.ReadStack();
         var search = MergeSearch(NetworkInventoryWindows.ReadSearchList(), adapters);
 
@@ -48,13 +49,14 @@ internal static class NetworkInventoryEngine
     public static NetworkAdapter CaptureOne(string nameOrId)
     {
         var key = HelperGuard.NotBlank(nameOrId, nameof(nameOrId)).Trim();
+        var snapshot = NetworkInventoryWindowsSnapshot.IsWindows ? new NetworkInventoryWindowsSnapshot() : null;
         foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
         {
             if (string.Equals(nic.Name, key, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(nic.Id, key, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(nic.Description, key, StringComparison.OrdinalIgnoreCase))
             {
-                return Map(nic);
+                return Map(nic, snapshot);
             }
         }
 
@@ -98,7 +100,7 @@ internal static class NetworkInventoryEngine
         return list;
     }
 
-    private static NetworkAdapter Map(NetworkInterface nic)
+    private static NetworkAdapter Map(NetworkInterface nic, NetworkInventoryWindowsSnapshot? snapshot)
     {
         IPInterfaceProperties? props = null;
         try
@@ -214,7 +216,7 @@ internal static class NetworkInventoryEngine
             metric = NetworkWindowsTables.ReadWindowsInterfaceMetric(2, index.Value);
 
         var driver = NetworkInventoryWindows.ReadDriver(nic, out var physical);
-        var dhcp = ReadDhcp(nic, props, leaseObtained, leaseExpires) with { LeaseRenewed = leaseObtained };
+        var dhcp = ReadDhcp(nic, props, leaseObtained, leaseExpires, snapshot, unicast) with { LeaseRenewed = leaseObtained };
 
         if (OperatingSystem.IsLinux() && NetworkInventoryWindows.LeaseValueOverrideForTests is null)
         {
@@ -292,7 +294,7 @@ internal static class NetworkInventoryEngine
             gateways,
             dns,
             dhcp,
-            ReadNetbios(nic),
+            ReadNetbios(nic, snapshot, dhcp.IsEnabled),
             index,
             metric,
             metricAuto,
@@ -400,10 +402,13 @@ internal static class NetworkInventoryEngine
         NetworkInterface nic,
         IPInterfaceProperties? props,
         DateTimeOffset? leaseObtained,
-        DateTimeOffset? leaseExpires)
+        DateTimeOffset? leaseExpires,
+        NetworkInventoryWindowsSnapshot? snapshot,
+        IReadOnlyList<UnicastAddress> unicast)
     {
         bool? enabled = null;
         string? server = null;
+        var dotnetServers = new List<string>();
         if (OperatingSystem.IsWindows() && props is not null)
         {
             try
@@ -420,21 +425,39 @@ internal static class NetworkInventoryEngine
 
             try
             {
-                server = props.DhcpServerAddresses
-                    .Select(a => a.ToString())
-                    .FirstOrDefault(s => !string.IsNullOrWhiteSpace(s) && s != "255.255.255.255");
+                dotnetServers.AddRange(props.DhcpServerAddresses.Select(a => a.ToString()));
             }
             catch (NetworkInformationException)
             {
             }
         }
 
-        _ = nic;
+        if (snapshot is not null)
+        {
+            var current = unicast
+                .Where(a => a.Family == AddressFamily.InterNetwork)
+                .Select(a => a.Address)
+                .ToArray();
+            server = NetworkInventoryWindowsSnapshot.ChooseDhcpServer(
+                dotnetServers,
+                enabled,
+                () => snapshot.NativeDhcpServer(nic.Id),
+                () => snapshot.TcpipValues(nic.Id),
+                nic.OperationalStatus == OperationalStatus.Up,
+                current);
+        }
+        else
+        {
+            server = dotnetServers.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s) && s != "255.255.255.255");
+        }
+
         return new DhcpInfo(enabled, server, leaseObtained, leaseExpires);
     }
 
-    private static NetbiosOverTcp ReadNetbios(NetworkInterface nic)
+    private static NetbiosOverTcp ReadNetbios(NetworkInterface nic, NetworkInventoryWindowsSnapshot? snapshot, bool? dhcpEnabled)
     {
+        if (snapshot is not null)
+            return snapshot.NetbiosFor(nic.Id, dhcpEnabled);
         if (!OperatingSystem.IsWindows())
             return NetbiosOverTcp.Unknown;
 

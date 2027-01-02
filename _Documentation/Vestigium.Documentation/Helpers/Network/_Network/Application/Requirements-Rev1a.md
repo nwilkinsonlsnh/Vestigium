@@ -249,6 +249,14 @@ Package 2.11.0, with Vestigium.Helpers.Network.Elevated 1.7.0.
 - Windows DNS cache listing and persistent routes use the WMI namespace `\\.\root\StandardCimv2`.
 - `WorkstationNetwork.NodeType` and `WorkstationNetwork.WinsProxyEnabled`, and `NetworkAdapter.DnsSuffixSearchList`, are read from the Windows registry. Node type and WINS proxy are `null` outside Windows.
 
+## PR25 — IpConfig Adapter List, DHCP Server and NetBIOS
+
+Package 2.12.0, with Vestigium.Helpers.Network.Elevated 1.7.0.
+
+- `NetworkAdapterQuery.IpConfigView` defaults to `false`. When `true` on Windows, an adapter is hidden when any of these is true: it is loopback (`IF_TYPE_SOFTWARE_LOOPBACK`, or `NetworkInterfaceType.Loopback` when the native row is unavailable); `MIB_IF_ROW2` marks it as a filter interface; the existing PR24 registry exclusions apply (`NCF_HIDDEN`, `NCF_FILTER`, `kdnic`, or a WAN Miniport component); it is absent from the default `GetAdaptersAddresses` list; or it is an inactive transition tunnel (type 131, tunnel type 6to4, ISATAP, Teredo or IP-HTTPS, and not operationally up). Disconnected physical and virtual adapters stay. If one native call fails, the remaining rules still apply. The default query is unchanged and still returns loopback, so callers such as vRoute still see it. Linux and macOS lists are unchanged. This supersedes the PR24 sentence that `IpConfigView` keeps loopback.
+- On Windows, `DhcpInfo.Server` uses the first usable IPv4 address from .NET, then `GetAdaptersAddresses` `Dhcpv4Server`, then the registry `DhcpServer`. The fallbacks run only when DHCP is not disabled. The registry value is used only when the interface is up, `EnableDHCP` is 1, and `DhcpIPAddress` equals a current IPv4 unicast address and is not in 169.254.0.0/16. The gateway and DNS servers are never substituted.
+- On Windows, `NetbiosOverTcp` is the effective state. The native flag `IP_ADAPTER_NETBIOS_OVER_TCPIP_ENABLED` is used first, preferring the all-interfaces `GetAdaptersAddresses` entry and otherwise the default list. A clear flag is Disabled. The registry rule is the fallback when the flag is unavailable. `NetbiosOverTcp.Default` remains for compatibility and is no longer returned by the Windows reader.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -266,3 +274,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1i | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR22 (2.9.0): `RouteMetric`, `InterfaceMetric`, `EffectiveMetric`, `RouteInterfaceStatus`, `InterfaceAddress`, `InterfaceAddresses`, `IsOnLink`, and `NetworkRouteQuery.ActiveOnly`. |
 | 1j | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR23 (2.10.0): unknown or unreadable adapter link speeds, adapter watch speeds, the NetworkJob progress race, the CA1416 fix in CounterSampleEngine, and five intermittent failures fixed before publishing. |
 | 1k | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR24 (2.11.0): platform action support independent of elevation, the Windows adapter metric, registry lease renewal and expiration, the ipconfig adapter view, the StandardCimv2 WMI namespace, and the node type, WINS proxy and DNS suffix search list. |
+| 1l | 2 Jan 2027 | Nathaniel Wilkinson | Updated for PR25 (2.12.0): the Windows IpConfigView exclusions, including loopback, the DHCP server fallbacks, and the effective NetBIOS state. |

@@ -42,9 +42,9 @@ public sealed class PR24AdapterInventoryTests
     {
         var root = FindRoot();
         var net = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network", "Vestigium.Helpers.Network.csproj"));
-        Assert.Contains("<Version>2.11.0</Version>", net);
+        Assert.Contains("<Version>2.12.0</Version>", net);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", net);
-        Assert.Contains("PR24 (2.11.0):", net);
+        Assert.Contains("PR25 (2.12.0):", net);
         Assert.Contains("<Version>1.7.0</Version>", File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated", "Vestigium.Helpers.Network.Elevated.csproj")));
         Assert.Contains("<Version>1.7.0</Version>", File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "Vestigium.Helpers.Network.Elevated.Host.csproj")));
     }
@@ -109,7 +109,7 @@ public sealed class PR24AdapterInventoryTests
     }
 
     [Fact]
-    public void PR24_U33_ipconfig_view_hides_filters_and_keeps_loopback()
+    public void PR24_U33_ipconfig_view_hides_filters_and_loopback()
     {
         Assert.False(new NetworkAdapterQuery().IpConfigView);
         var all = NetworkHelper.GetAdapters(new NetworkAdapterQuery(IncludeDown: true));
@@ -120,16 +120,8 @@ public sealed class PR24AdapterInventoryTests
             return;
         }
 
-        var nics = NetworkInterface.GetAllNetworkInterfaces().ToDictionary(n => n.Id, StringComparer.OrdinalIgnoreCase);
-        foreach (var adapter in all)
-        {
-            if (!nics.TryGetValue(adapter.Id, out var nic))
-                continue;
-            var hidden = NetworkInventoryWindows.IsHiddenFromIpConfig(nic);
-            Assert.Equal(!hidden, view.Any(v => v.Id == adapter.Id));
-        }
-
-        Assert.Contains(view, a => a.Type == NetworkInterfaceType.Loopback || a.Name.Contains("Loopback", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(all, a => a.Type == NetworkInterfaceType.Loopback || a.Name.Contains("Loopback", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(view, a => a.Type == NetworkInterfaceType.Loopback || a.Name.Contains("Loopback", StringComparison.OrdinalIgnoreCase));
         Assert.True(view.Count <= all.Count);
     }
 

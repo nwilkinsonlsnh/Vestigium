@@ -334,10 +334,10 @@ public sealed class PR23LinkSpeedTests : IDisposable
             .Root!.Elements("PropertyGroup").First(g => g.Element("Version") is not null);
 
         var net = Props("Vestigium.Helpers.Network");
-        Assert.Equal("2.11.0", net.Element("Version")!.Value);
+        Assert.Equal("2.12.0", net.Element("Version")!.Value);
         Assert.Equal("MIT", net.Element("PackageLicenseExpression")!.Value);
         Assert.Equal(
-            "PR24 (2.11.0): GetActionSupport reports the DHCP and DNS actions that the operating system and its running services actually support, whether or not an elevation provider is attached. Unsupported actions return NotSupported before any privilege check. On Windows, the new DhcpInfo.LeaseRenewed reports the start of the current DHCP lease period from the registry LeaseObtainedTime, and DhcpInfo.LeaseExpires continues to report the registry LeaseTerminatesTime. The existing DhcpInfo.LeaseObtained is retained for compatibility and, on Windows, contains the same value as LeaseRenewed; it is not the first-acquisition time shown by ipconfig /all. Also fixes the Windows adapter metric and DNS cache listing, adds an ipconfig-style adapter list, and adds the node type, WINS proxy and per-adapter DNS suffix search list.",
+            "PR25 (2.12.0): On Windows, IpConfigView excludes loopback, NDIS filter interfaces, interfaces not bound to IP and inactive transition tunnels, and keeps disconnected adapters. DhcpInfo.Server falls back to GetAdaptersAddresses and the Windows registry. NetbiosOverTcp reports the effective Enabled or Disabled state.",
             net.Element("PackageReleaseNotes")!.Value);
         Assert.Equal("1.7.0", Props("Vestigium.Helpers.Network.Elevated").Element("Version")!.Value);
         Assert.Equal("1.7.0", Props("Vestigium.Helpers.Network.Elevated.Host").Element("Version")!.Value);
