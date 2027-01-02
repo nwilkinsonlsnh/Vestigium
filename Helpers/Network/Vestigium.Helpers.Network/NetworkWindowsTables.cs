@@ -392,7 +392,7 @@ internal static class NetworkWindowsTables
     /// Windows SDK netioapi.h layout (64-bit, 168 bytes):
     /// Family at 0 (ushort), InterfaceLuid at 8 (ulong), InterfaceIndex at 16 (uint), Metric at 148 (uint).
     /// </summary>
-    private static int? ReadWindowsInterfaceMetric(ushort af, int interfaceIndex)
+    internal static int? ReadWindowsInterfaceMetric(ushort af, int interfaceIndex)
     {
         var row = new byte[168];
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(row.AsSpan(0, 2), af);
@@ -425,7 +425,7 @@ internal static class NetworkWindowsTables
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var scope = new ManagementScope(@"\.ootStandardCimv2");
+            var scope = new ManagementScope(@"\\.\root\StandardCimv2");
             scope.Connect();
             // Store = 0 is PersistentStore in MSFT_NetRoute (Store = 1 is ActiveStore).
             using var searcher = new ManagementObjectSearcher(

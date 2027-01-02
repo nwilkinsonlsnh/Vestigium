@@ -124,7 +124,7 @@ internal sealed class WindowsNetworkActions : INetworkActionsPlatform
     {
         try
         {
-            var scope = new ManagementScope(@"\.ootStandardCimv2");
+            var scope = new ManagementScope(@"\\.\root\StandardCimv2");
             scope.Connect();
             using var cls = new ManagementClass(scope, new ManagementPath("MSFT_DNSClientCache"), null);
             cls.InvokeMethod("Clear", null, null);
@@ -151,7 +151,7 @@ internal sealed class WindowsNetworkActions : INetworkActionsPlatform
     {
         try
         {
-            var scope = new ManagementScope(@"\.ootStandardCimv2");
+            var scope = new ManagementScope(@"\\.\root\StandardCimv2");
             scope.Connect();
             using var searcher = new ManagementObjectSearcher(
                 scope,
@@ -183,7 +183,7 @@ internal sealed class WindowsNetworkActions : INetworkActionsPlatform
     {
         try
         {
-            var scope = new ManagementScope(@"\.ootStandardCimv2");
+            var scope = new ManagementScope(@"\\.\root\StandardCimv2");
             scope.Connect();
             using var cls = new ManagementClass(scope, new ManagementPath("MSFT_DNSClient"), null);
             cls.InvokeMethod("Register", null, null);

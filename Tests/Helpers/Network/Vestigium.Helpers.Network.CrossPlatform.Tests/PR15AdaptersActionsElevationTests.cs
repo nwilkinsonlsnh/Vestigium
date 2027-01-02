@@ -38,7 +38,7 @@ public sealed class PR15AdaptersActionsElevationTests : IDisposable
     public void PR15_U46_Project_file_is_2_2_0_and_MIT()
     {
         var xml = File.ReadAllText(FindNetworkCsproj());
-        Assert.Contains("<Version>2.10.0</Version>", xml);
+        Assert.Contains("<Version>2.11.0</Version>", xml);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", xml);
     }
 
@@ -134,7 +134,7 @@ public sealed class PR15AdaptersActionsElevationTests : IDisposable
 
         var prov = new FakeElevationProvider(enabled: true, [NetworkOperation.ReleaseDhcp]);
         using var _ = NetworkElevation.Attach(prov);
-        Assert.True(NetworkHelper.GetActionSupport().ReleaseDhcp);
+        Assert.Equal(sup, NetworkHelper.GetActionSupport());
     }
 
     [Fact]

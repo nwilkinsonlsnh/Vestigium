@@ -13,9 +13,9 @@ internal sealed record LinuxAdapterDhcpData(
 internal static class LinuxDBus
 {
     private const string SystemBusPath = "/run/dbus/system_bus_socket";
-    private const string NmService = "org.freedesktop.NetworkManager";
-    private const string NetworkdService = "org.freedesktop.network1";
-    private const string ResolvedService = "org.freedesktop.resolve1";
+    internal const string NmService = "org.freedesktop.NetworkManager";
+    internal const string NetworkdService = "org.freedesktop.network1";
+    internal const string ResolvedService = "org.freedesktop.resolve1";
 
     public static bool HasSystemBus() => OperatingSystem.IsLinux() && File.Exists(SystemBusPath);
 

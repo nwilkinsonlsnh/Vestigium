@@ -18,11 +18,28 @@ public sealed record UnicastAddress(
     string? SubnetMask,
     bool IsDhcpAssigned);
 
+/// <summary>DHCP state of one adapter.</summary>
+/// <param name="IsEnabled">Whether DHCP is enabled, or <c>null</c> when unknown.</param>
+/// <param name="Server">The DHCP server, or <c>null</c> when unknown.</param>
+/// <param name="LeaseObtained">
+/// The start of the current DHCP lease period. On Windows this is the registry <c>LeaseObtainedTime</c>:
+/// the last renewal, or the initial grant if the lease has not been renewed. It equals <see cref="LeaseRenewed"/>.
+/// It is retained for compatibility and is not the first-acquisition time that <c>ipconfig /all</c> shows as "Lease Obtained".
+/// </param>
+/// <param name="LeaseExpires">When the current DHCP lease expires. On Windows this is the registry <c>LeaseTerminatesTime</c>.</param>
 public sealed record DhcpInfo(
     bool? IsEnabled,
     string? Server,
     DateTimeOffset? LeaseObtained,
-    DateTimeOffset? LeaseExpires);
+    DateTimeOffset? LeaseExpires)
+{
+    /// <summary>
+    /// The start of the current DHCP lease period: the last renewal, or the initial grant if the lease has not been renewed.
+    /// On Windows this is the registry <c>LeaseObtainedTime</c>, the same value as <see cref="LeaseObtained"/>.
+    /// On Linux and macOS it is the same lease-start value as <see cref="LeaseObtained"/>. <c>null</c> when unknown.
+    /// </summary>
+    public DateTimeOffset? LeaseRenewed { get; init; }
+}
 
 public sealed record AdapterDriver(
     string? Provider,
@@ -65,6 +82,12 @@ public sealed record NetworkAdapter(
     bool SupportsIpv4,
     bool SupportsIpv6)
 {
+    /// <summary>
+    /// The connection-specific DNS suffix search list of this adapter.
+    /// On Windows, the adapter <c>SearchList</c> when set, otherwise its <c>DhcpDomainSearchList</c>. Empty when neither is set.
+    /// </summary>
+    public IReadOnlyList<string> DnsSuffixSearchList { get; init; } = [];
+
     public bool IpEnabled => SupportsIpv4 || SupportsIpv6;
 
     public bool HasIpv4Unicast =>
@@ -90,10 +113,28 @@ public sealed record WorkstationNetwork(
     DateTimeOffset CapturedUtc,
     IReadOnlyList<NetworkAdapter> Adapters,
     IReadOnlyList<string> DnsSuffixSearchList,
-    TcpipStackInfo? Stack);
+    TcpipStackInfo? Stack)
+{
+    /// <summary>
+    /// The NetBIOS node type in the words <c>ipconfig /all</c> uses: Broadcast, Peer-Peer, Mixed or Hybrid.
+    /// <c>null</c> outside Windows or when unknown.
+    /// </summary>
+    public string? NodeType { get; init; }
+
+    /// <summary>Whether the WINS proxy is enabled. <c>null</c> outside Windows or when unknown.</summary>
+    public bool? WinsProxyEnabled { get; init; }
+}
 
 public sealed record NetworkAdapterQuery(
     string? Name = null,
     string? Id = null,
     bool IncludeDown = true,
-    bool IpEnabledOnly = false);
+    bool IpEnabledOnly = false)
+{
+    /// <summary>
+    /// When <c>true</c>, return the adapters that Windows <c>ipconfig /all</c> lists: keep loopback and disconnected adapters,
+    /// and exclude NDIS lightweight filter interfaces, WAN Miniport interfaces, the kernel debug network adapter and other hidden interfaces.
+    /// Default <c>false</c>, which keeps the full list. On Linux and macOS the list is unchanged.
+    /// </summary>
+    public bool IpConfigView { get; init; }
+}

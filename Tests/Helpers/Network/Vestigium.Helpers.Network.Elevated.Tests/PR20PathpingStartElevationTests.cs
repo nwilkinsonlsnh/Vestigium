@@ -159,7 +159,7 @@ public sealed class PR20PathpingStartElevationTests
         var net = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network", "Vestigium.Helpers.Network.csproj"));
         var elev = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated", "Vestigium.Helpers.Network.Elevated.csproj"));
         var host = File.ReadAllText(Path.Combine(root, "Helpers", "Network", "Vestigium.Helpers.Network.Elevated.Host", "Vestigium.Helpers.Network.Elevated.Host.csproj"));
-        Assert.Contains("<Version>2.10.0</Version>", net);
+        Assert.Contains("<Version>2.11.0</Version>", net);
         Assert.Contains("<Version>1.7.0</Version>", elev);
         Assert.Contains("<Version>1.7.0</Version>", host);
         Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", net);

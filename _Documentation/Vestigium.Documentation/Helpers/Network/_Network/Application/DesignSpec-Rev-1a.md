@@ -196,6 +196,17 @@ Package 2.10.0. The internal LinkSpeedReader in LinkSpeedReader.cs is shared by 
 - `NetworkTestHooks.ProcRoot` and `NetworkTestHooks.EchoSeriesSendSlot` use `AsyncLocal`, so one test flow does not change another. `EchoSeriesSendSlot` is called with the limiter slot timestamp and does not change when a slot is granted.
 - `PathpingEngine` reads caller cancellation after it finishes waiting for reverse-DNS lookups, so a cancel during that wait returns `Cancelled`.
 
+
+## PR24 — Accurate Action Support and Adapter Inventory
+
+Package 2.11.0. `NetworkActionsEngine.GetActionSupport` returns `Current.GetSupport()` only. Linux support uses `IActionSupportProbe`, which asks D-Bus `NameHasOwner` for NetworkManager, systemd-networkd and systemd-resolved, and checks the resolved monitor socket. macOS release support is a file probe for `/usr/sbin/ipconfig`. Each action checks platform support before `NetworkElevation.Route`.
+
+- Windows adapter inventory falls back to `NetworkWindowsTables.ReadWindowsInterfaceMetric` when the registry metric is absent.
+- Windows lease times stay in the registry. `LeaseObtainedTime` is copied to both `DhcpInfo.LeaseObtained` and `DhcpInfo.LeaseRenewed`. `LeaseTerminatesTime` remains `DhcpInfo.LeaseExpires`. Linux and macOS copy their existing lease-start value to `LeaseRenewed`.
+- `NetworkInventoryEngine.Capture` applies `NetworkInventoryWindows.IsHiddenFromIpConfig` only when `NetworkAdapterQuery.IpConfigView` is true.
+- The three WMI scopes in `WindowsNetworkActions.cs` and the persistent-route scope in `NetworkWindowsTables.cs` are `\\.\root\StandardCimv2`.
+- `ReadNodeType`, `ReadWinsProxyEnabled` and `ReadAdapterSearchList` read the registry. New members are init properties, so existing constructors stay compatible.
+
 ## Revision History
 
 Initial monorepo release. Add a row when this document changes. Do not bump the revision until the change is accepted.
@@ -211,3 +222,4 @@ Initial monorepo release. Add a row when this document changes. Do not bump the 
 | 1h | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR21 (2.8.0): direct Windows, Linux and macOS connection row readers, state mapping, owner rules, ordering, filtering and compatibility. |
 | 1i | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR22 (2.9.0): `RouteInterfaceCatalog`, Windows `GetIpInterfaceEntry` effective metric, Linux/macOS `getifaddrs` status, `RTA_PREFSRC`, `IsOnLink`, and `ActiveOnly`. |
 | 1j | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR23 (2.10.0): unknown or unreadable adapter link speeds, adapter watch speeds, the NetworkJob progress snapshot, the CA1416 fix in CounterSampleEngine, and five intermittent failures fixed before publishing. |
+| 1k | 1 Jan 2027 | Nathaniel Wilkinson | Updated for PR24 (2.11.0): platform support probes, the pre-routing unsupported check, the Windows metric fallback, registry lease times, IpConfigView, StandardCimv2, and the new inventory members. |
