@@ -11,7 +11,7 @@ Helpers.Network PR25 fixes three Windows data errors in the adapter inventory: `
 
 The result is published as `Vestigium.Helpers.Network` 2.12.0. `Vestigium.Helpers.Network.Elevated` stays at 1.7.0. Both packages stay MIT.
 
-Before implementation starts, run the read-only probe in `PR25b -- TestSuite.md` on the retest PC and confirm the sources. If the probe disagrees with this specification, update this document first.
+The user ran the read-only probe in `PR25b -- TestSuite.md` on the retest PC on 2 Jan 2027. Its results are recorded in section 2.1. The sources are confirmed.
 
 ## 2. Motivation
 
@@ -22,17 +22,34 @@ The Windows retest on 2 Jan 2027 of Nic PR01 (vIpConfig, Suite pull request #88 
 | Adapter list | vIpConfig `--all` and all three exports returned 22 adapters. The default view returned 11. | `NetworkInventoryWindows.IsHiddenFromIpConfigWindows` looks only for a network class registry entry whose `NetCfgInstanceId` equals the interface ID. If there is none, it keeps the interface. Filter interfaces have their own GUIDs. Since .NET 9, `NetworkInterface.GetAllNetworkInterfaces()` passes `GAA_FLAG_INCLUDE_ALL_INTERFACES` to `GetAdaptersAddresses`. |
 | DHCP server | Wi-Fi `A8000_NETGEAR` (index 15) showed `-`; JSON `dhcpServer` was `null`. Expected 172.16.0.1. | `NetworkInventoryEngine.ReadDhcp` reads only `IPInterfaceProperties.DhcpServerAddresses`. |
 | NetBIOS over Tcpip | Wi-Fi, Ethernet and McAfee VPN showed `Default`. Windows `ipconfig /all` showed `Enabled` for Wi-Fi. | `NetworkInventoryEngine.ReadNetbios` maps `NetbiosOptions` 0 to `NetbiosOverTcp.Default` without resolving the DHCP setting. |
-| DNS cache | `--display-dns` succeeded without `% Invalid parameter` and returned 0 entries. | Not known to be a bug. The attached output has no simultaneous Windows `ipconfig /displaydns` output. Manual check only (R-08). |
+| DNS cache | `--display-dns` succeeded without `% Invalid parameter` and returned 0 entries. | Not a bug. The probe found 0 entries in `MSFT_DNSClientCache`; the cache was genuinely empty. |
 
 The 22 adapters were:
 
-- Four adapters to keep: Wi-Fi `A8000_NETGEAR` (15, Up), `Loopback Pseudo-Interface 1` (1, Up), `Ethernet` (16, Realtek Gaming 2.5GbE Family Controller, Down) and `McAfee VPN` (10, TAP-Windows Adapter V9, Down).
+- Three adapters to keep: Wi-Fi `A8000_NETGEAR` (15, Up), `Ethernet` (16, Realtek Gaming 2.5GbE Family Controller, Down) and `McAfee VPN` (10, TAP-Windows Adapter V9, Down).
+- Loopback `Loopback Pseudo-Interface 1` (1, Up), which is also hidden.
 - Fifteen NDIS filter interfaces (indexes 17–31): six on WAN Miniports and three each on Wi-Fi, Ethernet and McAfee VPN. They are WFP Native MAC Layer LightWeight Filter, WFP 802.3 MAC Layer LightWeight Filter, QoS Packet Scheduler and Native WiFi Filter Driver interfaces.
 - Three inactive tunnel interfaces: Teredo (13), Microsoft IP-HTTPS Platform Interface (5) and 6to4 (2), all Down.
 
-Windows `ipconfig /all` in the same capture listed three adapters: Ethernet, McAfee VPN and A8000_NETGEAR. It did **not** list the loopback. The user's expected vIpConfig list and PR24 R-14 include the loopback, so PR25 keeps it as the only deliberate difference.
+Windows `ipconfig /all` in the same capture listed three adapters: Ethernet, McAfee VPN and A8000_NETGEAR. It did not list the loopback. PR24 R-14 kept the loopback. On 2 Jan 2027 at 8:22 AM ET the user decided: "Hide Everywhere... we will add a filter to show Loopback(s) please update backlog". PR25 hides loopback in `IpConfigView`, so vIpConfig hides it in the default view, `--down`, `--all` and every export. Showing loopbacks again is a filter idea in central backlog BL-029.
 
-The same Windows `ipconfig /all` output did **not** contain a DHCP Server line. An earlier capture on the same PC did: both Windows `ipconfig /all` and vIpConfig reported DHCP server 172.16.0.1 for the Wi-Fi adapter. The gateway 172.16.0.1 is a separate value and is not used to infer the DHCP server. The reason both programs omitted the server in the later capture is not known; the probe checks each source.
+The same Windows `ipconfig /all` output did **not** contain a DHCP Server line. An earlier capture on the same PC did: both Windows `ipconfig /all` and vIpConfig reported DHCP server 172.16.0.1 for the Wi-Fi adapter. The gateway 172.16.0.1 is a separate value and is not used to infer the DHCP server. The reason both programs omitted the server in the later capture is not known. The probe found the server in the registry and WMI (section 2.1).
+
+### 2.1 Probe Evidence (2 Jan 2027)
+
+The user ran the original probe successfully on the retest PC.
+
+- `GetIfTable2` returned 31 interfaces. The original proposed rules kept exactly four:
+  - 16 Ethernet: Realtek, class `PCI\VEN_10EC...`, characteristics 0x4, `HardwareInterface` true, Down.
+  - 1 Loopback: type 24.
+  - 10 McAfee VPN: class `tap0901`, characteristics 0x1, type 53, Down.
+  - 15 A8000_NETGEAR: class `USB\VID_0846&PID_9060`, characteristics 0x84, type 71, `HardwareInterface` true, Up.
+- Hidden: 2 6to4, 5 IP-HTTPS and 13 Teredo were not returned by the default `GetAdaptersAddresses` call; all three are type 131, `TunnelType` 0, Down. 3, 4, 7, 8, 9, 11, 12 and 14 are WAN Miniports (characteristics 0x29). 6 is kdnic (0x9). 17–31 are filter interfaces (`FilterInterface` true).
+- Windows `ipconfig /all` listed only Ethernet, McAfee VPN and A8000_NETGEAR, with no loopback and no DHCP Server line.
+- **Expected `IpConfigView` result on this PC: 3 adapters**, exactly Ethernet (16), McAfee VPN (10) and A8000_NETGEAR (15). With `IncludeDown` false, only A8000_NETGEAR.
+- DHCP for Wi-Fi: .NET `DhcpServerAddresses` and `GetAdaptersAddresses` `Dhcpv4Server` were both empty. Registry `DhcpServer` was 172.16.0.1, with `DhcpIPAddress` 172.16.0.250, and WMI `DHCPServer` was 172.16.0.1. The proposed rule returned 172.16.0.1 from the registry.
+- NetBIOS: Ethernet, McAfee VPN and Wi-Fi had `NetbiosOptions` 0 and no `DHCPNetbiosOptions`. The registry rule gave Enabled, matching Windows `ipconfig /all` for Wi-Fi. `GetAdaptersAddresses` flag 0x40 (`NetbiosOverTcpipEnabled`) was Enabled for those three and Disabled for loopback.
+- DNS cache: `MSFT_DNSClientCache` had 0 entries. The cache was genuinely empty; there is no DNS bug.
 
 ## 3. Specification
 
@@ -50,13 +67,13 @@ What the release requires. This file wins on scope. The slices do not add scope.
 | ID | Requirement |
 |---|---|
 | R-03 | Microsoft documents the fields below, but not the internal algorithm of `ipconfig.exe`. On Windows, `IpConfigView` decides each interface in this order; the first matching rule wins. This supersedes the detection sentence of PR24 R-14, which allowed only the adapter class registry. |
-| R-03.1 | **Loopback:** if the interface type is `IF_TYPE_SOFTWARE_LOOPBACK` (24), keep it. |
+| R-03.1 | **Loopback:** if the interface type is `IF_TYPE_SOFTWARE_LOOPBACK` (24), hide it, matching Windows `ipconfig`. This replaces the PR24 decision to keep loopback. Use `MIB_IF_ROW2.Type`, or `NetworkInterface.NetworkInterfaceType` when no native row exists. A filter to show loopbacks is central backlog BL-029. |
 | R-03.2 | **Filter interface:** read `MIB_IF_ROW2` with `GetIfTable2` (or `GetIfEntry2`). If `InterfaceAndOperStatusFlags.FilterInterface` (bit 1, mask 0x02) is set, hide it. Microsoft defines this flag as "The network interface is for a filter module." |
 | R-03.3 | **Existing registry rules:** keep the PR24 rules for an entry that does match: hide when `Characteristics` has `NCF_HIDDEN` (0x8) or `NCF_FILTER` (0x400), when `ComponentId` is `kdnic`, or when `ComponentId` is one of the existing WAN Miniport component IDs. |
 | R-03.4 | **IP binding:** call `GetAdaptersAddresses` with family `AF_UNSPEC` (0) and **without** `GAA_FLAG_INCLUDE_ALL_INTERFACES` (0x0100). If the interface is not in that list, hide it. Microsoft documents that, without this flag, the function returns only interfaces bound to the requested address family. Filter interfaces and interfaces not bound to TCP/IP are thereby excluded. |
-| R-03.5 | **Inactive transition tunnels:** if `MIB_IF_ROW2.Type` is `IF_TYPE_TUNNEL` (131) and `TunnelType` is `TUNNEL_TYPE_6TO4` (11), `TUNNEL_TYPE_ISATAP` (13), `TUNNEL_TYPE_TEREDO` (14) or `TUNNEL_TYPE_IPHTTPS` (15), hide the interface when `OperStatus` is not `IfOperStatusUp` (1). This uses the tunnel's own status only; it does not depend on the caller's `IncludeDown`. |
+| R-03.5 | **Inactive transition tunnels:** if `MIB_IF_ROW2.Type` is `IF_TYPE_TUNNEL` (131) and `TunnelType` is `TUNNEL_TYPE_6TO4` (11), `TUNNEL_TYPE_ISATAP` (13), `TUNNEL_TYPE_TEREDO` (14) or `TUNNEL_TYPE_IPHTTPS` (15), hide the interface when `OperStatus` is not `IfOperStatusUp` (1). This uses the tunnel's own status only; it does not depend on the caller's `IncludeDown`. On the retest PC these three tunnels reported `TunnelType` 0 and were already hidden by rule 4. A type 131 interface with `TunnelType` 0 is not hidden by rule 5 alone. |
 | R-03.6 | **Otherwise keep.** Keep disconnected physical adapters and virtual adapters such as TAP and Hyper-V adapters, PPP connections, and other tunnel types. Keep an active (Up) transition tunnel that passes rules 2–4, because Windows `ipconfig` can list tunnel adapters when they are active. |
-| R-04 | Do not use `HardwareInterface` or `ConnectorPresent` to decide: both are clear for the virtual McAfee VPN adapter and loopback. Do not require an IP address or a physical address: disconnected adapters and loopback must remain. If one native call fails, apply the remaining rules and do not return an empty list because of that failure. `ERROR_NO_DATA` (232) from `GetAdaptersAddresses` is an empty list; any other error is a failure. Retry `ERROR_BUFFER_OVERFLOW` (111) with the returned size, a bounded number of times. |
+| R-04 | Do not use `HardwareInterface` or `ConnectorPresent` to decide: both are clear for the virtual McAfee VPN adapter and loopback. Do not require an IP address or a physical address: disconnected adapters must remain. If one native call fails, apply the remaining rules and do not return an empty list because of that failure. `ERROR_NO_DATA` (232) from `GetAdaptersAddresses` is an empty list; any other error is a failure. Retry `ERROR_BUFFER_OVERFLOW` (111) with the returned size, a bounded number of times. |
 
 ### 3.3 DHCP Server
 
@@ -72,7 +89,11 @@ What the release requires. This file wins on scope. The slices do not add scope.
 
 | ID | Requirement |
 |---|---|
-| R-07 | On Windows, `NetworkAdapter.NetbiosOverTcp` reports the effective state from `HKLM\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_<InterfaceGuid>`: |
+| R-07 | On Windows, `NetworkAdapter.NetbiosOverTcp` reports the effective state. The primary source is the documented flag `IP_ADAPTER_NETBIOS_OVER_TCPIP_ENABLED` (0x0040) in `IP_ADAPTER_ADDRESSES.Flags`, from `GetAdaptersAddresses` (Windows Vista and later). Microsoft documents it as "The adapter is enabled for NetBIOS over TCP/IP." If the flag is set, return `Enabled`; if it is clear, return `Disabled`. A clear flag is a valid result and does not trigger the fallback. |
+
+Use the adapter's entry from the `GetAdaptersAddresses` call with `GAA_FLAG_INCLUDE_ALL_INTERFACES` (0x0100), as the probe did. If that call fails or does not contain the adapter, use the entry from the default `GetAdaptersAddresses` call. If neither list returns the adapter, or the returned structure is too short to contain `Flags`, use the registry fallback below.
+
+Registry fallback: read `HKLM\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_<InterfaceGuid>`:
 
 | `NetbiosOptions` | Condition | Result |
 |---|---|---|
@@ -89,13 +110,13 @@ Microsoft, [NetbiosOptions (unattended setup)](https://learn.microsoft.com/en-us
 
 The older DHCPNetbiosOptions page says that entry is ignored if `NetbiosOptions` exists. Read together with the current unattended-setup page and `SetTcpipNetbios`, an explicit 1 or 2 overrides it, and 0 defers to DHCP.
 
-`IP_ADAPTER_ADDRESSES` also has the flag `IP_ADAPTER_NETBIOS_OVER_TCPIP_ENABLED` (0x0040). The probe records it for comparison only; the library uses the registry rule above.
+The probe on 2 Jan 2027 showed that the native flag and the registry rule agree: Enabled for Ethernet, McAfee VPN and Wi-Fi. For loopback the native flag was Disabled.
 
 ### 3.5 DNS Cache, Tests and Release
 
 | ID | Requirement |
 |---|---|
-| R-08 | Run the DNS cache manual check in `PR25b -- TestSuite.md`. Do not change the DNS cache code unless that check proves a mismatch that repeats. If it does, record the evidence here before changing code. An empty cache, or entries that expired between the two reads, is not a bug. |
+| R-08 | Do not change the DNS cache code. The probe on 2 Jan 2027 confirmed that `MSFT_DNSClientCache` had 0 entries, so the empty result was correct. `PR25b -- TestSuite.md` retains an optional regression check. Change the DNS cache code only if a later check proves a mismatch that repeats, and record the evidence here first. |
 | R-09 | Add the tests in `PR25b -- TestSuite.md`. Native and registry reads sit behind internal injectable readers, so the Windows rules run on every system. |
 | R-10 | Publish `Vestigium.Helpers.Network` 2.12.0. Do not change or republish `Vestigium.Helpers.Network.Elevated`; it and its host stay 1.7.0. Keep every public member, name, type and position. Keep the public enum value `NetbiosOverTcp.Default` for binary compatibility; the Windows reader no longer returns it. |
 
@@ -111,7 +132,7 @@ If implementation shows that the helper itself must change, stop and record the 
 
 `PackageReleaseNotes` for `Vestigium.Helpers.Network` 2.12.0:
 
-> PR25 (2.12.0): On Windows, IpConfigView excludes NDIS filter interfaces, interfaces not bound to IP and inactive transition tunnels, and keeps loopback and disconnected adapters. DhcpInfo.Server falls back to GetAdaptersAddresses and the Windows registry. NetbiosOverTcp reports the effective Enabled or Disabled state.
+> PR25 (2.12.0): On Windows, IpConfigView excludes loopback, NDIS filter interfaces, interfaces not bound to IP and inactive transition tunnels, and keeps disconnected adapters. DhcpInfo.Server falls back to GetAdaptersAddresses and the Windows registry. NetbiosOverTcp reports the effective Enabled or Disabled state.
 
 ## 4. Decisions
 
@@ -119,16 +140,17 @@ If implementation shows that the helper itself must change, stop and record the 
 |---|---|---|---|---|---|
 | Q-01 | 2027-01-02 | Decided | User triage rule | Fix the extra adapters, the missing DHCP server and NetBIOS Default in a new library slice. | Wrong data is fixed now, in the library. |
 | Q-02 | 2027-01-02 | Decided | User | User-chosen adapter filters go to central backlog BL-029 for brainstorming. | Not part of this wrong-data fix. |
-| Q-03 | 2027-01-02 | Proposed | Design | Keep loopback although Windows `ipconfig /all` on the retest PC does not print it. | The user's expected list is Wi-Fi, Loopback, Ethernet and McAfee VPN; PR24 R-14 also keeps loopback. |
-| Q-04 | 2027-01-02 | Pending probe | User | Confirm the native and registry sources on the retest PC before implementation. | The 2 Jan 2027 capture did not record the native flags or registry values. |
+| Q-03 | 2027-01-02 | Decided | User | Hide loopback in `IpConfigView` (8:22 AM ET): "Hide Everywhere... we will add a filter to show Loopback(s) please update backlog". Supersedes the initial proposal and the loopback behavior of PR24 R-14. | Matches Windows `ipconfig`. The filter is central backlog BL-029. |
+| Q-04 | 2027-01-02 | Resolved | User | The probe on the retest PC confirmed the sources (section 2.1). DHCP source order is unchanged. | The registry supplied 172.16.0.1 when .NET and `Dhcpv4Server` were empty. |
 | Q-05 | 2027-01-02 | Decided | Design | Helpers.Network 2.12.0; Elevated remains 1.7.0. | Section 3.6. |
-| Q-06 | 2027-01-02 | Decided | Design | Treat the empty DNS cache result as unverified until the manual comparison. | No evidence yet of a bug. |
+| Q-06 | 2027-01-02 | Resolved | User | The empty DNS cache result is correct. No DNS change. | `MSFT_DNSClientCache` had 0 entries. |
+| Q-07 | 2027-01-02 | Decided | User | NetBIOS uses `GetAdaptersAddresses` `NetbiosOverTcpipEnabled` (0x0040) first, with the registry rule as fallback. | The native flag is documented and matched the registry and `ipconfig` in the probe. |
 
 ### 4.1 Compatibility
 
 - No existing public member changes its name, type or position.
-- Windows callers of `IpConfigView: true` receive fewer adapters.
-- Windows callers receive a DHCP server where one was previously missing, and `Enabled` or `Disabled` where NetBIOS was `Default`.
+- Windows callers of `IpConfigView: true` receive fewer adapters and no loopback.
+- Windows callers receive a DHCP server where one was previously missing, and `Enabled` or `Disabled` from the native flag wherever the native adapter entry is available. Where the native entry is unavailable and the registry setting was 0, the registry fallback returns `Enabled` or `Disabled` instead of `Default`.
 
 ## 5. Test Cases
 
@@ -151,17 +173,17 @@ See `PR25c -- Documentation.md`.
 
 This slice follows Helpers.Network PR24, merged into `main` as `dd4ced4`. The numbering is per project: `_Network/PushRelease/Completed` ends at PR24, and `Active` contained only `Placeholder.md`.
 
-The documentation is on `documentation/PR25-IpConfig-Adapter-List-DHCP-and-NetBIOS`, from `main` at `dd4ced4`. The implementation is on `feature/PR25-IpConfig-Adapter-List-DHCP-and-NetBIOS`, after this documentation is squash-merged into `main` and the pre-implementation probe has confirmed the sources.
+The documentation is on `documentation/PR25-IpConfig-Adapter-List-DHCP-and-NetBIOS`, from `main` at `dd4ced4`. The implementation is on `feature/PR25-IpConfig-Adapter-List-DHCP-and-NetBIOS`, after this documentation is squash-merged into `main`. The pre-implementation probe has confirmed the sources.
 
 | Part | Project | Description |
 |---|---|---|
-| PR25.01 | Vestigium.Helpers.Network | Run the read-only probe on the retest PC, adjust this documentation if needed, and review and squash-merge it into `main`. |
+| PR25.01 | Vestigium.Helpers.Network | Review and squash-merge this documentation into `main`. The read-only probe has been run on the retest PC and this documentation records its results. |
 | PR25.02 | Vestigium.Helpers.Network | Add the internal Windows snapshot of `GetIfTable2` and `GetAdaptersAddresses`, and apply the `IpConfigView` rules (R-01 to R-04). |
 | PR25.03 | Vestigium.Helpers.Network | Add the DHCP server fallbacks and resolve the effective NetBIOS state (R-05 to R-07). |
 | PR25.04 | Vestigium.Helpers.Network tests and Vestigium.Helpers.Network.Elevated tests | Add the PR25 tests, update existing tests, and run the relevant test projects on Windows, Linux and macOS (R-08, R-09). |
 | PR25.05 | Vestigium.Helpers.Network | Set version 2.12.0 and update release notes, README and living documents (R-10). |
 | PR25.06 | Vestigium | The user publishes `Vestigium.Helpers.Network` 2.12.0 with vNugetPub. Restore `Active/Placeholder.md` when the slice is moved to `Completed`. |
-| PR25.07 | Vestigium.Suite | After PR25 is published, update Nic PR01 (vIpConfig, Suite pull request #88) to Helpers.Network 2.12.0. No executable workaround is added. Keep Elevated 1.7.0. |
+| PR25.07 | Vestigium.Suite | After PR25 is published, update Nic PR01 (vIpConfig, Suite pull request #88) to Helpers.Network 2.12.0, and update its tests and living documents for hidden loopbacks. No executable workaround is added. Keep Elevated 1.7.0. |
 
 ## 9. Slices
 
@@ -174,6 +196,7 @@ The documentation is on `documentation/PR25-IpConfig-Adapter-List-DHCP-and-NetBI
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 2 Jan 2027 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR25. |
+| 2 | 2 Jan 2027 | Nathaniel Wilkinson | Recorded the Windows probe results; hide loopback in IpConfigView; use the native NetBIOS flag first; confirmed the DNS cache was empty. |
 
 ## 11. References
 

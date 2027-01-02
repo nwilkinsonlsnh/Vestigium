@@ -24,8 +24,8 @@ As in PR24, the living documents and package README are updated at close-out of 
 |---|---|
 | `_Documentation/Vestigium.Documentation/Helpers/Network/_Network/Application/Requirements-Rev1a.md` | This family's roadmap is in this file. The documentation change adds the PR25 row before `later`. At close-out, replace the PR24 description of `IpConfigView` detection with PR25 R-03 and R-04, and record the DHCP server and NetBIOS rules. Mark PR25 completed when the feature is accepted. Mark it shipped after publishing. |
 | `_Documentation/Vestigium.Documentation/Helpers/Network/_Network/Application/DesignSpec-Rev-1a.md` | Native Windows snapshot, adapter-list rules, DHCP server fallbacks and effective NetBIOS state. Version 2.12.0. |
-| `Helpers/Network/Vestigium.Helpers.Network/README.md` | Version 2.12.0. Explain which Windows adapters `IpConfigView` returns. |
-| `Helpers/Network/Vestigium.Helpers.Network/NetworkInventory.cs` | Update the XML comment on `NetworkAdapterQuery.IpConfigView`. Document `DhcpInfo.Server` fallbacks and `NetbiosOverTcp`: Windows returns the effective state; `Default` is retained for compatibility. |
+| `Helpers/Network/Vestigium.Helpers.Network/README.md` | Version 2.12.0. Explain which Windows adapters `IpConfigView` returns and that loopback is hidden. |
+| `Helpers/Network/Vestigium.Helpers.Network/NetworkInventory.cs` | Update the XML comment on `NetworkAdapterQuery.IpConfigView`. Document `DhcpInfo.Server` fallbacks and `NetbiosOverTcp`: Windows returns the effective state, primarily from `IP_ADAPTER_NETBIOS_OVER_TCPIP_ENABLED` and otherwise from the registry; `Default` is retained for compatibility. |
 | Vestigium.Suite vIpConfig living documents and help | Suite follow-up PR25.07: after publishing, Nic PR01 (vIpConfig, Suite pull request #88) uses Helpers.Network 2.12.0. |
 
 Do not rewrite the completed PR24 slice documents. PR25 supersedes the detection sentence of PR24 R-14.
@@ -34,7 +34,7 @@ The Elevated living documents and README do not need a version change because El
 
 Only the `Vestigium.Helpers.Network` project file gets new `PackageReleaseNotes`:
 
-- `Vestigium.Helpers.Network` 2.12.0: PR25 (2.12.0): On Windows, IpConfigView excludes NDIS filter interfaces, interfaces not bound to IP and inactive transition tunnels, and keeps loopback and disconnected adapters. DhcpInfo.Server falls back to GetAdaptersAddresses and the Windows registry. NetbiosOverTcp reports the effective Enabled or Disabled state.
+- `Vestigium.Helpers.Network` 2.12.0: PR25 (2.12.0): On Windows, IpConfigView excludes loopback, NDIS filter interfaces, interfaces not bound to IP and inactive transition tunnels, and keeps disconnected adapters. DhcpInfo.Server falls back to GetAdaptersAddresses and the Windows registry. NetbiosOverTcp reports the effective Enabled or Disabled state.
 
 The Elevated `PushRelease/Active` folder keeps its `Placeholder.md`.
 
@@ -59,3 +59,4 @@ The `Vestigium.Helpers.Network` entry on `index.html` of `nwilkinsonlsnh/Vestigi
 | Revision | Date | Author | Description |
 |---|---|---|---|
 | 1 | 2 Jan 2027 | Nathaniel Wilkinson | Initial draft. |
+| 2 | 2 Jan 2027 | Nathaniel Wilkinson | Recorded the Windows probe results; hide loopback in IpConfigView; use the native NetBIOS flag first; confirmed the DNS cache was empty. |
