@@ -3,7 +3,7 @@
 **Application:** Vestigium.Helpers.Network
 **Document ID:** VEST-HLP-NETWORK-PR23-DOC
 **Version:** 1
-**Status:** Draft
+**Status:** Completed — 1 January 2027
 **Date:** 1 January 2027
 **Companions:** `PR23 -- Requirements.md`, `PR23a -- Implementation.md`, `PR23b -- TestSuite.md`
 **Projects:** `Helpers/Network/Vestigium.Helpers.Network`, `Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Tests`, `Tests/Helpers/Network/Vestigium.Helpers.Network.Elevated.Tests`
@@ -62,3 +62,4 @@ The `Vestigium.Helpers.Network` entry on `index.html` of `nwilkinsonlsnh/Vestigi
 | 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |
 | 3 | 1 Jan 2027 | Nathaniel Wilkinson | Added the four intermittent failures fixed before publishing. |
 | 4 | 1 Jan 2027 | Nathaniel Wilkinson | Added the path ping cancellation race during a blocked reverse-DNS lookup. |
+| 5 | 1 Jan 2027 | Nathaniel Wilkinson | Closed out PR23 and moved the slice to Completed. |

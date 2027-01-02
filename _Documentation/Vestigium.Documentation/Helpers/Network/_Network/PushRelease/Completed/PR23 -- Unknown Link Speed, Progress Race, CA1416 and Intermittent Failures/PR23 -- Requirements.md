@@ -1,7 +1,7 @@
 # PR23 — Requirements
 
 **Application:** Vestigium.Helpers.Network
-**Status:** Draft
+**Status:** Completed — 1 January 2027
 **Release:** PR23 — Unknown Link Speed, Progress Race, CA1416 and Intermittent Failures
 **Slices:** a implementation, b test suite, c documentation
 
@@ -138,6 +138,14 @@ The documentation is on `documentation/PR23-Unknown-Link-Speed-and-CA1416`, from
 - [x] `PR23b -- TestSuite.md` — what proves it
 - [x] `PR23c -- Documentation.md` — requirements and design updates
 
+## Close-out
+
+- Completed on Jan 1, 2027.
+- Windows Test Explorer: 2,594 tests, 2,580 passed, 0 failed, 14 skipped.
+- CI was green 5 times in a row on all 3 operating systems: Windows, Linux and macOS.
+- `Vestigium.Helpers.Network` 2.10.0 is to be published by the user.
+- `Vestigium.Helpers.Network.Elevated` stays at 1.7.0.
+
 ## 10. Revision History
 
 | Revision | Date | Author | Description |
@@ -146,4 +154,4 @@ The documentation is on `documentation/PR23-Unknown-Link-Speed-and-CA1416`, from
 | 2 | 1 Jan 2027 | Nathaniel Wilkinson | Added the BL-003 NetworkJob progress race to PR23. |
 | 3 | 1 Jan 2027 | Nathaniel Wilkinson | Added the four intermittent failures fixed before publishing. |
 | 4 | 1 Jan 2027 | Nathaniel Wilkinson | Added the path ping cancellation race during a blocked reverse-DNS lookup. |
-| 4 | 1 Jan 2027 | Nathaniel Wilkinson | Added the path ping cancellation race during a blocked reverse-DNS lookup. |
+| 5 | 1 Jan 2027 | Nathaniel Wilkinson | Closed out PR23 and moved the slice to Completed. |
