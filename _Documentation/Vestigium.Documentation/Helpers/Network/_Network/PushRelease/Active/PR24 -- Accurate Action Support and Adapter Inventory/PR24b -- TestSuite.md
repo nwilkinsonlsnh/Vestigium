@@ -85,7 +85,7 @@ Starting and stopping real system services. Suite display is checked in the Suit
 | Case | Check |
 |---|---|
 | PR24_U30 | Windows: an adapter with an automatic metric returns the effective metric from `GetIpInterfaceEntry`, not null. A manual `InterfaceMetric` is returned as set. |
-| PR24_U31 | Windows live: `Dhcp.LeaseObtained` and `Dhcp.LeaseExpires` match `ipconfig /all` within one second, on a Windows machine with an active DHCP lease. |
+| PR24_U31 | Windows live: `Dhcp.LeaseRenewed` and `Dhcp.LeaseExpires` match the adapter's registry `LeaseObtainedTime` and `LeaseTerminatesTime`, and WMI `Win32_NetworkAdapterConfiguration.DHCPLeaseObtained` and `DHCPLeaseExpires`, each within 1 second. The existing `Dhcp.LeaseObtained` equals `LeaseRenewed`. Re-read if a renewal occurs between reads. |
 | PR24_U32 | `ReadLeaseTime` converts the recorded Unix-seconds DWORD values to the UTC instants in Requirements section 11.4; a missing or zero value is `null`. |
 | PR24_U33 | `IpConfigView: true` excludes NDIS filter interfaces, WAN Miniports and the kernel debug adapter, and keeps loopback and disconnected adapters. `IpConfigView: false` returns the full list. |
 | PR24_U34 | Windows live: `GetDnsCacheAsync` succeeds in normal mode and does not return `% Invalid parameter`. |
@@ -93,71 +93,25 @@ Starting and stopping real system services. Suite display is checked in the Suit
 | PR24_U36 | WINS proxy enabled follows `EnableProxy`; null outside Windows. |
 | PR24_U37 | Per-adapter DNS suffix search list reads the adapter search list, falls back to the DHCP search list, and is empty when neither exists. |
 
-### Two lease sources
+### Lease time registry
 
-Add the fake-source tests to `Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests`, so they run on Linux as well as Windows. Fake A supplies `GetAdaptersInfo` entries; fake B supplies the registry values. Restore the real sources after each test.
+Add the fake-registry tests to `Tests/Helpers/Network/Vestigium.Helpers.Network.CrossPlatform.Tests`, so they run on Linux as well as Windows. Restore the real reader after each test.
 
 | ID | Requirement | Case | Expected |
 |---|---|---|---|
-| PR24_U38 | R-13 | Fake A returns 1798152013 for the adapter. Fake B returns `LeaseObtainedTime` 1798800014 and `LeaseTerminatesTime` 1799059214. | `LeaseObtained` is 2026-12-24 22:40:13 UTC, `LeaseRenewed` is 2027-01-01 10:40:14 UTC, and `LeaseExpires` is 2027-01-04 10:40:14 UTC. |
-| PR24_U39 | R-13 | Fake A fails, returns no data, omits the adapter, reports DHCP disabled, or returns 0, -1 or an out-of-range time. Fake B returns the values of U38. | In every case `LeaseObtained` falls back to 1798800014; `LeaseRenewed` and `LeaseExpires` stay the registry values. |
-| PR24_U40 | R-13 | Fake A is valid; fake B is missing or unreadable. Then both are unavailable. | First: `LeaseObtained` is the API value, and `LeaseRenewed` and `LeaseExpires` are `null`. Second: all three are `null`. |
-| PR24_U41 | R-13 | First acquisition, never renewed: both fakes return the same time. | `LeaseObtained` and `LeaseRenewed` are equal. |
-| PR24_U42 | R-13 | Two adapters in different order in the two fakes; one API name differs only in case or surrounding braces. | Each adapter gets its own times. One inventory snapshot calls fake A once. |
-| PR24_U43 | R-13 | Windows only: native structure layout for the current process architecture. | Offsets match `PR24a -- Implementation.md`. |
-| PR24_U44 | R-13, R-11 | Linux and macOS through existing fakes; construct `new DhcpInfo(enabled, server, obtained, expires)`. | Existing lease values are unchanged; `LeaseRenewed` is `null`; existing constructor still works. |
+| PR24_U38 | R-13 | Fake Windows registry returns `LeaseObtainedTime` 1798800014 and `LeaseTerminatesTime` 1799059214, the renewed lease recorded on the retest PC. | `LeaseRenewed` is 2027-01-01 10:40:14 UTC, `LeaseExpires` is 2027-01-04 10:40:14 UTC, and the compatibility member `LeaseObtained` equals `LeaseRenewed`. |
+| PR24_U39 | R-13 | Fake Windows registry key is missing or unreadable; then one of the two values is missing while the other is present. | Both lease times are `null` in the first case. In the second, only the missing value is `null`. |
+| PR24_U40 | R-13 | Two adapters with different fake registry values; then change one adapter's values to simulate a renewal. | Each adapter gets its own times, and the next read returns the changed renewal and expiration times. |
+| PR24_U41 | R-13, R-11 | Linux and macOS through existing fakes; construct `new DhcpInfo(enabled, server, obtained, expires)`. | Existing lease values are unchanged, `LeaseRenewed` from the Linux and macOS readers equals the existing lease-start value, and the existing constructor and `Deconstruct` still work. |
 
-Update existing unit tests that expect Windows `LeaseObtained` to come from the registry.
+Existing unit tests that expect Windows `LeaseObtained` to come from the registry remain valid. Update names or documentation in any test that describes this value as the time `ipconfig /all` shows.
 
 ### Manual lease check
 
-- **M-06a (optional, before implementation, retest PC):** in PowerShell, run the read-only script below and compare the A8000_NETGEAR values from `GetAdaptersInfo`, the registry and `ipconfig /all`. The script uses the same native layout as the library.
-- **M-06 (required before publishing):** on the same retest PC, with the implemented Helpers.Network 2.11.0 build, read `NetworkHelper.GetAdapters()` for A8000_NETGEAR (`Dhcp.LeaseObtained`, `Dhcp.LeaseRenewed`, `Dhcp.LeaseExpires`) and run `ipconfig /all` and the registry readout. Convert the library values to local time. `GetAdaptersInfo` must return a value, and `LeaseObtained` must match `ipconfig /all` Lease Obtained within one second, also when that lease has been renewed and the registry value differs. `LeaseRenewed` must equal the registry `LeaseObtainedTime`. `LeaseExpires` must match the registry `LeaseTerminatesTime` and `ipconfig /all` Lease Expires within one second. Record the results in the test report. Do not renew or release a real lease as part of this check; use the existing renewed lease. If no renewed lease exists, repeat on an adapter with a renewed lease before releasing. In the Suite follow-up, `vipconfig --all` shows Lease obtained, Lease renewed and Lease expires, in that order.
+- **M-06 (required before publishing):** on the retest PC, with the implemented Helpers.Network 2.11.0 build, read `NetworkHelper.GetAdapters()` for A8000_NETGEAR (`Dhcp.LeaseRenewed`, `Dhcp.LeaseExpires` and `Dhcp.LeaseObtained`). Convert to local time and compare with the read-only PowerShell output below. `LeaseRenewed` must match the registry `LeaseObtainedTime` and WMI `DHCPLeaseObtained` within 1 second. `LeaseExpires` must match the registry `LeaseTerminatesTime` and WMI `DHCPLeaseExpires` within 1 second. `LeaseObtained` must equal `LeaseRenewed`. Record the results in the test report. Do not renew or release a real lease as part of this check. In the Suite follow-up, `vipconfig --all` shows "Lease renewed" followed by "Lease expires", and no "Lease obtained" row.
 
 ```powershell
-Add-Type -TypeDefinition @'
-using System;
-using System.Runtime.InteropServices;
-public static class VestigiumLeaseProbe {
-    [DllImport("iphlpapi.dll")]
-    private static extern uint GetAdaptersInfo(IntPtr info, ref int size);
-    public static string[] Read() {
-        var rows = new System.Collections.Generic.List<string>();
-        int size = 0;
-        uint rc = GetAdaptersInfo(IntPtr.Zero, ref size);
-        if (rc == 232) return rows.ToArray();
-        if (rc != 111 && rc != 0) throw new System.ComponentModel.Win32Exception((int)rc);
-        for (int attempt = 0; attempt < 3; attempt++) {
-            IntPtr buffer = Marshal.AllocHGlobal(size);
-            try {
-                rc = GetAdaptersInfo(buffer, ref size);
-                if (rc == 111) continue;
-                if (rc != 0) throw new System.ComponentModel.Win32Exception((int)rc);
-                bool x64 = IntPtr.Size == 8;
-                for (IntPtr p = buffer; p != IntPtr.Zero; p = Marshal.ReadIntPtr(p, 0)) {
-                    string id = Marshal.PtrToStringAnsi(IntPtr.Add(p, x64 ? 12 : 8));
-                    long obtained = x64 ? Marshal.ReadInt64(p, 648) : Marshal.ReadInt32(p, 612);
-                    long expires = x64 ? Marshal.ReadInt64(p, 656) : Marshal.ReadInt32(p, 616);
-                    rows.Add(id + "|" + obtained + "|" + expires);
-                }
-                return rows.ToArray();
-            } finally { Marshal.FreeHGlobal(buffer); }
-        }
-        throw new InvalidOperationException("GetAdaptersInfo buffer kept changing.");
-    }
-}
-'@
 $guid = (Get-NetAdapter -Name "A8000_NETGEAR").InterfaceGuid
-foreach ($row in [VestigiumLeaseProbe]::Read()) {
-    $f = $row.Split("|")
-    if ($f[0] -eq $guid) {
-        foreach ($i in 1, 2) {
-            $label = if ($i -eq 1) { "GetAdaptersInfo LeaseObtained" } else { "GetAdaptersInfo LeaseExpires" }
-            if ([int64]$f[$i] -gt 0) { "$label = $([DateTimeOffset]::FromUnixTimeSeconds([int64]$f[$i]).LocalDateTime)" }
-            else { "$label = (none)" }
-        }
-    }
-}
 $p = Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$guid"
 foreach ($n in "LeaseObtainedTime", "LeaseTerminatesTime") {
     $v = $p.$n
@@ -166,5 +120,7 @@ foreach ($n in "LeaseObtainedTime", "LeaseTerminatesTime") {
         "$n = $v -> $([DateTimeOffset]::FromUnixTimeSeconds($u).LocalDateTime)"
     }
 }
-ipconfig /all
+$a = Get-NetAdapter -Name "A8000_NETGEAR"
+Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex = $($a.ifIndex)" |
+    Select-Object Description, DHCPLeaseObtained, DHCPLeaseExpires | Format-List
 ```

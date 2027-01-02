@@ -101,7 +101,7 @@ If implementation shows that the helper itself must change, stop and record the 
 
 `PackageReleaseNotes` for `Vestigium.Helpers.Network` 2.11.0:
 
-> PR24 (2.11.0): GetActionSupport reports the DHCP and DNS actions that the operating system and its running services actually support, whether or not an elevation provider is attached. Unsupported actions return NotSupported before any privilege check. On Windows, DhcpInfo.LeaseObtained reports the original DHCP lease acquisition from GetAdaptersInfo, matching ipconfig /all, and falls back to the registry only when unavailable; the new DhcpInfo.LeaseRenewed reports the registry LeaseObtainedTime. Also fixes the Windows adapter metric and DNS cache listing, adds an ipconfig-style adapter list, and adds the node type, WINS proxy and per-adapter DNS suffix search list.
+> PR24 (2.11.0): GetActionSupport reports the DHCP and DNS actions that the operating system and its running services actually support, whether or not an elevation provider is attached. Unsupported actions return NotSupported before any privilege check. On Windows, the new DhcpInfo.LeaseRenewed reports the start of the current DHCP lease period from the registry LeaseObtainedTime, and DhcpInfo.LeaseExpires continues to report the registry LeaseTerminatesTime. The existing DhcpInfo.LeaseObtained is retained for compatibility and, on Windows, contains the same value as LeaseRenewed; it is not the first-acquisition time shown by ipconfig /all. Also fixes the Windows adapter metric and DNS cache listing, adds an ipconfig-style adapter list, and adds the node type, WINS proxy and per-adapter DNS suffix search list.
 
 ## 4. Decisions
 
@@ -112,7 +112,8 @@ If implementation shows that the helper itself must change, stop and record the 
 | Q-03 | 2027-01-01 | Resolved | Design | DHCP execution keeps its current first steps: validate the name, find the adapter, and return `NotApplicable` when DHCP is disabled. Then check platform support, before elevation routing. | This keeps existing argument, lookup and per-adapter results. |
 | Q-04 | 2027-01-01 | Resolved | Design | Linux DNS cache listing requires both the systemd-resolved D-Bus name and the monitor socket. | A leftover socket without a running service cannot list the cache. |
 | Q-05 | 2027-01-01 | Resolved | Design | Helpers.Network 2.11.0; Elevated remains 1.7.0. | Section 3.5. |
-| Q-06 | 2027-01-01 | Decided | User | On Windows, NetworkAdapter lease obtained must match ipconfig: use GetAdaptersInfo IP_ADAPTER_INFO.LeaseObtained, falling back to the registry only when unavailable. Add DhcpInfo.LeaseRenewed from the registry LeaseObtainedTime. Lease expires stays as it is. | The retest PC showed that the registry holds the last renewal, while ipconfig keeps the original acquisition time (section 11.4). |
+| Q-06 | 2027-01-01 | Superseded by Q-07 | User | On Windows, NetworkAdapter lease obtained must match ipconfig: use GetAdaptersInfo IP_ADAPTER_INFO.LeaseObtained, falling back to the registry only when unavailable. Add DhcpInfo.LeaseRenewed from the registry LeaseObtainedTime. Lease expires stays as it is. | The retest PC showed that the registry holds the last renewal, while ipconfig keeps the original acquisition time (section 11.4). |
+| Q-07 | 2027-01-01 | Decided | User | "lets put Lease Renewed and Lease Expires in PR24 and Back Log Lease Obtained and Last Reboot" (8:30 PM ET). PR24 provides Lease renewed and Lease expires from the registry. The ipconfig-equivalent Lease obtained and Last reboot go to the central backlog as BL-027 and BL-028. | GetAdaptersInfo returns the same lease times as the registry and WMI; no documented API exposes the first acquisition in the current session (section 11.4). |
 
 ### 4.1 Compatibility
 
@@ -132,6 +133,7 @@ See `PR24c -- Documentation.md`.
 ## 7. Out of scope
 
 - Any change now to Vestigium.Suite, including Suite pull request #88. The follow-up is PR24.07.
+- The first DHCP acquisition in the current session, which `ipconfig /all` shows as "Lease Obtained" (central backlog BL-027), and the system last reboot time (central backlog BL-028).
 - Adding new DHCP or DNS actions, adding register DNS to Linux or macOS, or adding a DNS cache listing to macOS.
 - Other elevated operations, such as ICMP, trace, path MTU and pathping.
 - Changing the elevated protocol or `ElevatedNetworkProvider`.
@@ -166,6 +168,7 @@ The documentation is on `documentation/PR24-Accurate-Action-Support`, from `main
 | 1 | 1 Jan 2027 | Nathaniel Wilkinson | Initial draft for Helpers.Network PR24: Accurate Action Support. |
 | 2 | 1 Jan 2027 | Nathaniel Wilkinson | Widened to Accurate Action Support and Adapter Inventory: Windows lease obtained, adapter metric, adapter list, DNS cache WMI namespace, and the missing ipconfig /all fields. |
 | 3 | 1 Jan 2027 | Nathaniel Wilkinson | Recorded the retest PC lease readout and set the source of the original lease acquisition; added DhcpInfo.LeaseRenewed. |
+| 4 | 1 Jan 2027 | Nathaniel Wilkinson | Removed the GetAdaptersInfo lease change; PR24 provides Lease renewed and Lease expires from the registry. Lease obtained (ipconfig-equivalent) and Last reboot moved to the backlog. |
 
 
 ## 11. Adapter Inventory (added 1 Jan 2027)
@@ -176,7 +179,7 @@ The Windows retest of Nic PR01 (vIpConfig, Suite pull request #88) found wrong a
 
 | Finding | 2.10.0 behavior | Cause | Owner |
 |---|---|---|---|
-| Lease obtained | vIpConfig shows `2027-01-01 05:40:14`; `ipconfig /all` shows Thursday, December 24, 2026 5:40:13 PM. Lease expires matches `ipconfig /all`. | The library reads and converts the registry correctly. The registry `LeaseObtainedTime` is the last renewal time, while `ipconfig /all` shows the original lease acquisition, kept across renewals. See section 11.4. | Library. Resolved design in R-13 (Q-06). |
+| Lease times | vIpConfig shows `2027-01-01 05:40:14` under "Lease obtained"; `ipconfig /all` shows Thursday, December 24, 2026 5:40:13 PM. Lease expires matches `ipconfig /all`. | The library reads and converts the registry correctly. The registry `LeaseObtainedTime` is the start of the current lease period (the last renewal), while `ipconfig /all` shows the first acquisition in the current session. See section 11.4. | Library: expose the value as Lease renewed (R-13). The ipconfig-equivalent value is backlog BL-027. |
 | Adapter metric | `-` on every Windows adapter. | `ReadInterfaceWindows` reads only the registry value `InterfaceMetric`, which Windows writes only when the metric is set by hand. An automatic metric is not stored there. The effective metric is `MIB_IPINTERFACE_ROW.Metric` from `GetIpInterfaceEntry`, which the route tables already read in `NetworkWindowsTables.ReadWindowsInterfaceMetric`. | Library. |
 | Adapter list | 31 adapters, including NDIS filter interfaces (WFP Native MAC Layer LightWeight Filter, QoS Packet Scheduler, and similar), WAN Miniports and kernel debug adapters. `ipconfig /all` lists the real adapters only. | `NetworkInventoryEngine.Capture` returns every `NetworkInterface.GetAllNetworkInterfaces()` row and removes only down adapters when `IncludeDown` is false. It does not separate filter and miniport interfaces. | Library. |
 | DNS cache listing | `/displaydns` fails on Windows with `% Invalid parameter`. | `WindowsNetworkActions` opens the WMI scope `@"\.\rootStandardCimv2"`, which is not a valid namespace. The namespace is `\\.\root\StandardCimv2`. `ReadWindowsDnsCache`, `RegisterWindowsDns` and the WMI part of `FlushWindowsDnsCache` use the same wrong scope. Flush still works because it falls back to `DnsFlushResolverCache`. | Library. Not caused by the slash: `/all` was parsed and ran. |
@@ -186,7 +189,7 @@ The Windows retest of Nic PR01 (vIpConfig, Suite pull request #88) found wrong a
 | ID | Requirement |
 |---|---|
 | R-12 | On Windows, `NetworkAdapter.Ipv4Metric` is the effective IPv4 interface metric, the same value `Get-NetIPInterface` and the route tables report. Read `InterfaceMetric` from the registry when it is set; otherwise read `MIB_IPINTERFACE_ROW.Metric` with `GetIpInterfaceEntry` for the adapter's interface index. `Ipv4MetricIsAutomatic` stays true when the registry has no manual metric. Linux keeps `null` for the adapter metric, as Nic PR01 shows `-` there. |
-| R-13 | On Windows, `NetworkAdapter.Dhcp.LeaseObtained` is the original DHCP lease acquisition and matches `ipconfig /all`: read `IP_ADAPTER_INFO.LeaseObtained` from `GetAdaptersInfo`. Fall back to the registry `LeaseObtainedTime` only when that API value is unavailable. Add `DhcpInfo.LeaseRenewed` (`DateTimeOffset?`) from the registry `LeaseObtainedTime`. `DhcpInfo.LeaseExpires` stays the registry `LeaseTerminatesTime`. All three are UTC `DateTimeOffset`; the caller converts to local time. Linux and macOS keep their existing lease values, and their `LeaseRenewed` is `null`. See section 11.4. |
+| R-13 | On Windows, add `DhcpInfo.LeaseRenewed` (`DateTimeOffset?`) from the registry `HKLM\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\<InterfaceGuid>\LeaseObtainedTime`: the last renewal, or the initial grant if the lease has not been renewed. `DhcpInfo.LeaseExpires` stays the registry `LeaseTerminatesTime`. Both match the registry and WMI `Win32_NetworkAdapterConfiguration.DHCPLeaseObtained` and `DHCPLeaseExpires` within 1 second. A missing or unreadable value is `null`. Times are UTC `DateTimeOffset`; the caller converts to local time. Retain the existing `DhcpInfo.LeaseObtained` for compatibility, with unchanged values and an accurate description (section 11.4). On Linux and macOS, existing lease values stay unchanged, and `LeaseRenewed` exposes the same existing lease-start value. |
 | R-14 | Add `NetworkAdapterQuery.IpConfigView` (default `false`). When true, `GetAdapters` returns the adapters `ipconfig /all` lists: physical and virtual adapters that are bound to TCP/IP, including loopback and disconnected adapters, and excluding NDIS lightweight filter interfaces, WAN Miniport interfaces, the kernel debug network adapter and other hidden interfaces. The default stays `false`, so existing callers, including vRoute, vPing and NicIQ, keep the current list. On Linux and macOS the option returns the same list as today. Detect hidden interfaces on Windows from the adapter class registry (`Characteristics` and the component id), not from the adapter name. |
 | R-15 | Fix the WMI namespace in `WindowsNetworkActions` to `\\.\root\StandardCimv2` for the DNS cache listing, DNS registration and the WMI flush. `GetDnsCacheAsync` on Windows returns the cache entries in normal mode. |
 | R-16 | Expose the `ipconfig /all` fields that are missing, as new optional members appended to the existing records, so existing positional construction keeps working: |
@@ -204,7 +207,8 @@ The Windows retest of Nic PR01 (vIpConfig, Suite pull request #88) found wrong a
 | Media state | `NetworkAdapter.Status` | Available. The caller shows "Media disconnected" when the status is Down. |
 | NetBIOS over Tcpip | `NetworkAdapter.NetbiosOverTcp` | Available. |
 | Autoconfiguration enabled | `NetworkAdapter.Ipv4AutoconfigEnabled` | Available. |
-| DHCP enabled, DHCP server, lease obtained, lease expires, DNS servers, gateways, physical address | Existing members | Available, subject to R-13. |
+| DHCP enabled, DHCP server, lease expires, DNS servers, gateways, physical address | Existing members | Available, subject to R-13. |
+| Lease obtained, as shown by `ipconfig /all` | Not exposed. | Not added in PR24; central backlog BL-027. |
 | Lease renewed | Not exposed. | Add `DhcpInfo.LeaseRenewed` (`DateTimeOffset?`) from the registry `LeaseObtainedTime` (R-13). |
 
 New members are additive. Helpers.Network 2.11.0 still covers them. Elevated stays 1.7.0 because no elevated protocol or API changes.
@@ -213,13 +217,13 @@ The library defines no slash-named actions or options, so the decision to remove
 
 ### 11.3 Suite follow-up (not part of this documentation change)
 
-After 2.11.0 is published, Nic PR01 on Suite pull request #88: remove the action-support workaround; request `IpConfigView: true`; show the new fields; render `--all` as a Field | Value table per adapter in `ipconfig /all` order, with "Lease obtained" in its `ipconfig` position, then "Lease renewed" right after it, then "Lease expires", with one row per value for addresses, DNS servers and gateways; keep xlsx and csv flat, one row per adapter, and JSON nested; replace the slash switches with `--all`, `--display-dns`, `--flush-dns`, `--release`, `--renew` and `--register-dns`, and remove `AllowSlashSwitches`; give the export adapter sheet a distinct name so the workbook does not contain `Adapters` and `Adapters (2)`; write `-` for a missing MTU in CSV.
+After 2.11.0 is published, Nic PR01 on Suite pull request #88: remove the action-support workaround; request `IpConfigView: true`; show the new fields; render `--all` as a Field | Value table per adapter in `ipconfig /all` order, with "Lease renewed" where the current vIpConfig shows "Lease obtained", then "Lease expires" right after it, with one row per value for addresses, DNS servers and gateways; keep xlsx and csv flat, one row per adapter, and JSON nested; replace the slash switches with `--all`, `--display-dns`, `--flush-dns`, `--release`, `--renew` and `--register-dns`, and remove `AllowSlashSwitches`; give the export adapter sheet a distinct name so the workbook does not contain `Adapters` and `Adapters (2)`; write `-` for a missing MTU in CSV.
 
-A vIpConfig flat xlsx/csv export includes a "Lease renewed" column between "Lease obtained" and "Lease expires", and the nested JSON includes the renewal field under DHCP, using the export's existing naming convention. A missing value shows `-`. Add tests for the order and the exports.
+This supersedes the earlier plan to show "Lease obtained" followed by "Lease renewed" and "Lease expires". vIpConfig `--all` shows "Lease renewed" and then "Lease expires", and does not show a value labeled "Lease obtained" until BL-027 is done. The flat xlsx/csv export replaces its "Lease obtained" column with "Lease renewed", followed by "Lease expires". The nested JSON replaces `leaseObtained` with `leaseRenewed`, followed by `leaseExpires`. Update the vIpConfig help, DesignSpec and Requirements accordingly. A missing value shows `-`. Add tests for the labels, order and exports.
 
 ### 11.4 Lease Time Evidence and Source (1 Jan 2027)
 
-The user ran a read-only check on the retest PC for adapter A8000_NETGEAR, under `HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\<InterfaceGuid>`. All local times below are ET (UTC-5).
+The user ran read-only checks on the retest PC for adapter A8000_NETGEAR. Registry values are under `HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\<InterfaceGuid>`. All local times below are ET (UTC-5).
 
 | Value | Raw | Local time |
 |---|---|---|
@@ -228,24 +232,17 @@ The user ran a read-only check on the retest PC for adapter A8000_NETGEAR, under
 | Registry `T1` | 1798929614 | 2027-01-02 17:40:14 |
 | Registry `T2` | 1799026814 | 2027-01-03 20:40:14 |
 | Registry `Lease` | 259200 seconds (3 days) | — |
-| `ipconfig /all` Lease Obtained | 1798152013 (derived) | Thursday, December 24, 2026 5:40:13 PM |
+| `GetAdaptersInfo` `IP_ADAPTER_INFO.LeaseObtained` (struct size 704) | — | 2027-01-01 05:40:14 |
+| `GetAdaptersInfo` `IP_ADAPTER_INFO.LeaseExpires` | — | 2027-01-04 05:40:14 |
+| WMI `Win32_NetworkAdapterConfiguration.DHCPLeaseObtained` | — | Same as registry `LeaseObtainedTime` |
+| WMI `Win32_NetworkAdapterConfiguration.DHCPLeaseExpires` | — | Same as registry `LeaseTerminatesTime` |
+| `ipconfig /all` Lease Obtained | — | Thursday, December 24, 2026 5:40:13 PM |
 | `ipconfig /all` Lease Expires | — | Monday, January 4, 2027 5:40:14 AM |
+| `LastBootUpTime` | — | December 24, 2026 5:39:56 PM |
+| DHCP-Client/Admin log, first event | — | December 24, 2026 5:40:13 PM |
 
-`LeaseTerminatesTime` minus `LeaseObtainedTime` is exactly 259200 seconds, and `T1` and `T2` are one half and seven eighths of the lease after `LeaseObtainedTime`. The registry value is therefore the start of the current renewal period, 7 days and 12 hours (plus one second) after the original acquisition shown by `ipconfig`. The library converted it correctly; this is not a time-zone error. The original acquisition cannot be recovered reliably by arithmetic, so a separate source is required.
+`LeaseTerminatesTime` minus `LeaseObtainedTime` is exactly 259200 seconds, and `T1` and `T2` are one half and seven eighths of the lease after `LeaseObtainedTime`. The registry value is the start of the current lease period. The library already converts it correctly; this is not a time-zone error. `GetAdaptersInfo`, the registry and WMI return the same lease times, so PR24 keeps reading the registry and adds no `GetAdaptersInfo` code.
 
-| Candidate | Findings |
-|---|---|
-| `GetAdaptersInfo`, `IP_ADAPTER_INFO.LeaseObtained` | **Chosen.** A documented, read-only IP Helper API. Microsoft describes the field as the `time_t` when the current DHCP lease was obtained, valid when `DhcpEnabled` is nonzero. It returns every adapter in one call, needs no administrator rights and starts no process. The ReactOS `ipconfig` prints its Lease Obtained field from this same member. Microsoft recommends `GetAdaptersAddresses` for general adapter information, but `IP_ADAPTER_ADDRESSES` has no corresponding absolute lease-obtained field. |
-| DHCP client API (`Dhcpcsvc.dll`, for example `DhcpRequestParams`) | Not chosen. The documented client API obtains DHCP options; `DhcpRequestParams` obtains DHCP data from a DHCP server. It documents no read of the original acquisition timestamp. |
-| WMI `Win32_NetworkAdapterConfiguration.DHCPLeaseObtained` | Not chosen. Microsoft's `MappingStrings` for this property name the registry value `LeaseObtainedTime`, so it is not an independent source. |
-| Registry `LeaseObtainedTime` | Last renewal, as the readout shows. Used for `LeaseRenewed`, and for `LeaseObtained` only as a fallback. |
+**Why the ipconfig "Lease Obtained" is not exposed:** `ipconfig /all` shows the first acquisition in the current session, kept across renewals. On the retest PC it was 17 seconds after the last boot. The DHCP client service holds that time in memory, and there is no documented API for it. The DHCP-Client/Admin log on that PC contained only SSID events (50065 and 50067), no lease events. Exposing an equivalent value is central backlog BL-027.
 
-Microsoft does not document which API `ipconfig.exe` calls, and does not document whether `GetAdaptersInfo` preserves the initial time across renewals. The readout above did not include `GetAdaptersInfo`. It is the selected documented source, subject to the Windows acceptance check M-06 on the retest PC. Run M-06a before implementation if convenient. If `GetAdaptersInfo` returns the renewal time (in the recorded case, 2027-01-01 05:40:14) or another value that differs from `ipconfig /all`, PR24 must not be released as a fix: record the result here and find another documented source. A difference between the two sources is not a reason to fall back to the registry.
-
-Sources:
-- [IP_ADAPTER_INFO](https://learn.microsoft.com/en-us/windows/win32/api/iptypes/ns-iptypes-ip_adapter_info)
-- [GetAdaptersInfo](https://learn.microsoft.com/en-us/windows/win32/api/iphlpapi/nf-iphlpapi-getadaptersinfo)
-- [LeaseObtainedTime registry value](https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-2000-server/cc978465(v=technet.10))
-- [Win32_NetworkAdapterConfiguration](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-networkadapterconfiguration)
-- [DhcpRequestParams](https://learn.microsoft.com/en-us/windows/win32/api/dhcpcsdk/nf-dhcpcsdk-dhcprequestparams)
-- [ReactOS ipconfig](https://github.com/reactos/reactos/blob/master/base/applications/network/ipconfig/ipconfig.c)
+**Existing `DhcpInfo.LeaseObtained`:** kept, because it is a public positional member of a published record. Removing or repurposing it would break existing callers, including the published Elevated package. New code, including vIpConfig, uses `LeaseRenewed`. Its XML comment must say: on Windows, this is the registry `LeaseObtainedTime`, the start of the current DHCP lease period, and it equals `LeaseRenewed`; it is retained for compatibility and is not the first-acquisition time that `ipconfig /all` shows as "Lease Obtained". Linux and macOS retain their existing meaning. Do not mark it `[Obsolete]` in PR24, so existing callers do not get new warnings.
